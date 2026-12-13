@@ -1,0 +1,26 @@
+{
+  "name": "orbit-escrow-stellar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OrbitEscrow — Verifiable AI Agent Task Escrow & Instant Micro-Settlement Protocol on Stellar Layer 1 (Claimable Balances, Time-Bound Predicates, SHA-256 Receipt Anchoring, SEP-0007, and Streamable HTTP MCP).",
+  "author": "Webin Studio <support@webinstudio.co.kr>",
+  "license": "MIT",
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:node": "node src/server.js",
+    "deploy:dry": "wrangler deploy --dry-run",
+    "cli": "node src/cli.js",
+    "test": "node tests/verify_all.mjs",
+    "test:live": "node tests/verify_all.mjs --live"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^13.1.0"
+  },
+  "devDependencies": {
+    "wrangler": "^3.109.0"
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "project": "OrbitEscrow — Verifiable AI Agent Task Escrow & Instant Micro-Settlement Protocol",
+  "hackathon": "Stellar Hacks: Full Orbit (DoraHacks)",
+  "vendor": "Webin Studio (webinstudio-plugins / support@webinstudio.co.kr)",
+  "network": "Stellar Testnet (Test SDF Network ; September 2015)",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "explorerBaseUrl": "https://stellar.expert/explorer/testnet",
+  "generatedAt": "2026-12-13T03:49:59.341Z",
+  "securityGuarantee": "Public keys (G...), Claimable Balance IDs, SHA-256 digests, and Testnet transaction hashes ONLY. Zero secret seeds stored.",
+  "accounts": {
+    "clientAgentPublicKey": "GBL5UX3V7V5TNZRHOQULGDM6OHFHKHU6ONFOMNXFULKDFOAEIEKB76TU",
+    "clientFriendbotTxHash": "6fe364587feab76dcfd4f0485a5c04811ce33571313118cc2f2dfac14eb220e6",
+    "clientStellarExpertUrl": "https://stellar.expert/explorer/testnet/account/GBL5UX3V7V5TNZRHOQULGDM6OHFHKHU6ONFOMNXFULKDFOAEIEKB76TU",
+    "workerAgentPublicKey": "GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7",
+    "workerFriendbotTxHash": "199ae1d8d2f67c2976132593a955f9029dd231cce280768ea14efeba3c797f7e",
+    "workerStellarExpertUrl": "https://stellar.expert/explorer/testnet/account/GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7",
+    "humanCosignerPublicKey": "GAJMOFJXLDOQVK3I5ECQ3H4DDWL7IVSA24WR3JTTNIM5MXSJCQ2LFFBY"
+  },
+  "happyPath": {
+    "description": "25 XLM Task Escrow locked with SHA-256 Memo.hash + time-bound predicates, then atomically claimed by Worker with ManageData SHA-256 receipt",
+    "clientPublicKey": "GBL5UX3V7V5TNZRHOQULGDM6OHFHKHU6ONFOMNXFULKDFOAEIEKB76TU",
+    "workerPublicKey": "GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7",
+    "amountXlm": "25.0000000",
+    "claimableBalanceId": "000000007d06b3c37777b7f5afec6888fd6ec31618ce7afead10342fdb1ba166d98e8f61",
+    "taskHashSha256": "5b16fcc27f8c8194af003cfcdb40133e2f4ae0ce53ccdcafb8286379e7cc7532",
+    "canonicalTaskSpec": "{\"acceptanceCriteria\":\"Deliver verified CVE findings matrix and remediation summary before deadline\",\"clientAgent\":\"Webin-Orchestrator-v1\",\"deliverableFormat\":\"application/json\",\"taskId\":\"orbit-full-orbit-2026-audit-01\",\"title\":\"Autonomous AI Supply-Chain & Smart-Contract Security Audit\",\"workerAgent\":\"SecAudit-Worker-v2\"}",
+    "deadlineIso": "2026-12-13T04:49:22.000Z",
+    "createTxHash": "2ade9b4162f2d3202f4dc6d3777ecdb247e81d00378c383c07deebd32c50836a",
+    "createLedger": 6222023,
+    "createStellarExpertUrl": "https://stellar.expert/explorer/testnet/tx/2ade9b4162f2d3202f4dc6d3777ecdb247e81d00378c383c07deebd32c50836a",
+    "sep7PayUri": "web+stellar:pay?destination=GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7&amount=25.0000000&memo=Wxb8wn%2BMgZSvADz820ATPi9K4M5TzNyvuChjeefMdTI%3D&memo_type=MEMO_HASH&msg=OrbitEscrow+Task+5b16fcc27f8c&network_passphrase=Test+SDF+Network+%3B+September+2015",
+    "deliverableSha256": "0f341d196524f1afe8a01eb96f894a530b5150d564a4681fb19c2b342f9388f7",
+    "canonicalDeliverable": "{\"completedBy\":\"SecAudit-Worker-v2\",\"criticalFindings\":0,\"highFindings\":0,\"packagesAudited\":42,\"recommendation\":\"Enforce lockfile SHA-256 pinning and Layer-1 2-of-2 multi-sig thresholds for treasury agents.\",\"status\":\"PASS_WITH_RECOMMENDATIONS\",\"taskId\":\"orbit-full-orbit-2026-audit-01\"}",
+    "receiptDataKey": "orbit_rcpt_a166d98e8f61",
+    "claimTxHash": "89ddf609d09e698c77e69b5efb16de538cc9ef62d5fa1e4ad72a789840caf1ef",
+    "claimLedger": 6222024,
+    "claimStellarExpertUrl": "https://stellar.expert/explorer/testnet/tx/89ddf609d09e698c77e69b5efb16de538cc9ef62d5fa1e4ad72a789840caf1ef",
+    "workerSettledBalanceXlm": "10024.9999800",
+    "mcpCryptographicVerification": {
+      "mode": "deliverable_receipt",
+      "verified": true,
+      "computedDeliverableSha256": "0f341d196524f1afe8a01eb96f894a530b5150d564a4681fb19c2b342f9388f7",
+      "onChainMemoHashHex": "0f341d196524f1afe8a01eb96f894a530b5150d564a4681fb19c2b342f9388f7",
+      "onChainReceiptValues": [
+        {
+          "key": "orbit_rcpt_a166d98e8f61",
+          "sha256": "0f341d196524f1afe8a01eb96f894a530b5150d564a4681fb19c2b342f9388f7"
+        }
+      ],
+      "matchedMemoHash": true,
+      "matchedManageDataReceipt": true
+    }
+  },
+  "expiryRefundPath": {
+    "description": "10 XLM Escrow with 12-second TTL; premature Client reclaim rejected (409), then automatically reclaimed by Client on-chain after ledger expiry without Worker signature",
+    "amountXlm": "10.0000000",
+    "claimableBalanceId": "000000002097f4d477662e1ddd909a0503d6706d535bd227e24de0d750aa58a380fcf0fa",
+    "taskHashSha256": "84b310d4243098333239aec836011759a7d2873e709385900999a8b140325b87",
+    "deadlineIso": "2026-12-13T03:49:44.000Z",
+    "createTxHash": "086c61000a7b82223f59f94e487724012a8921eb34281839273de0b0c21d048a",
+    "createLedger": 6222025,
+    "createStellarExpertUrl": "https://stellar.expert/explorer/testnet/tx/086c61000a7b82223f59f94e487724012a8921eb34281839273de0b0c21d048a",
+    "reclaimTxHash": "4fc05e5f9b97c94e064379cc278500a22b520bb6c434c81f9aff4d7baffb9e6e",
+    "reclaimLedger": 6222028,
+    "reclaimStellarExpertUrl": "https://stellar.expert/explorer/testnet/tx/4fc05e5f9b97c94e064379cc278500a22b520bb6c434c81f9aff4d7baffb9e6e",
+    "clientPostRefundBalanceXlm": "9974.9999700"
+  },
+  "multisigGovernancePath": {
+    "description": "Native Layer-1 2-of-2 Agent + Human Co-Signer threshold configured via setOptions",
+    "accountPublicKey": "GBL5UX3V7V5TNZRHOQULGDM6OHFHKHU6ONFOMNXFULKDFOAEIEKB76TU",
+    "cosignerPublicKey": "GAJMOFJXLDOQVK3I5ECQ3H4DDWL7IVSA24WR3JTTNIM5MXSJCQ2LFFBY",
+    "thresholds": {
+      "low": 1,
+      "med": 2,
+      "high": 2
+    },
+    "txHash": "9b4c983c6cea2177ebace0f908e67960e4f68c8c1d89174609512b45b5aed998",
+    "ledger": 6222029,
+    "stellarExpertUrl": "https://stellar.expert/explorer/testnet/tx/9b4c983c6cea2177ebace0f908e67960e4f68c8c1d89174609512b45b5aed998"
+  }
+}

@@ -1,0 +1,14 @@
+name = "orbit-escrow-stellar"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[vars]
+STELLAR_NETWORK = "testnet"
+STELLAR_HORIZON_URL = "https://horizon-testnet.stellar.org"
+STELLAR_FRIENDBOT_URL = "https://friendbot.stellar.org"
+STELLAR_EXPERT_BASE_URL = "https://stellar.expert/explorer/testnet"
+PUBLIC_BASE_URL = "https://orbit-escrow-stellar.thenthenthen.workers.dev"
