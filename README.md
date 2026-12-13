@@ -4,6 +4,23 @@
 
 **OrbitEscrow** is a zero-custodian escrow and cryptographic deliverable-verification protocol for autonomous AI agents, powered natively by **Stellar Layer-1 programmable primitives** — **Claimable Balances with Time-Bound Predicates**, **SHA-256 `Memo.hash` task commitments**, atomic **`ManageData` deliverable receipts**, **Layer-1 Multi-Sig thresholds**, **SEP-0007 `web+stellar:` payment URIs**, and a **Streamable HTTP MCP (Model Context Protocol) JSON-RPC 2.0 server**.
 
+- **Live Deployed Edge App**: [`https://orbit-escrow-stellar.thenthenthen.workers.dev`](https://orbit-escrow-stellar.thenthenthen.workers.dev)
+- **Live Streamable HTTP MCP Endpoint**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp`
+- **1080p Demo Walkthrough Video (68s, H.264 MP4)**: [`docs/orbit_escrow_demo_1080p.mp4`](./docs/orbit_escrow_demo_1080p.mp4)
+
+---
+
+## Live Deployed Screenshots
+
+### 1. Live Edge Workbench, Horizon Telemetry & Verified Testnet Proof Ribbon
+![OrbitEscrow Live Workbench & Stellar Testnet Telemetry](./docs/screenshots/01_orbit_escrow_hero.png)
+
+### 2. Live Stellar Horizon Testnet Inspector — Verified Claim + Atomic `ManageData` Receipt (Ledger `#6222024`)
+![OrbitEscrow Live Stellar Testnet Ledger #6222024 Proof & SHA-256 Verification](./docs/screenshots/02_orbit_escrow_proof_tx.png)
+
+### 3. Live Streamable HTTP MCP JSON-RPC 2.0 Tester (`POST /mcp`)
+![OrbitEscrow Live Streamable HTTP MCP JSON-RPC 2.0 Verification](./docs/screenshots/03_orbit_escrow_mcp_architecture.png)
+
 ---
 
 ## Why OrbitEscrow on Stellar?
@@ -184,6 +201,9 @@ Connect Claude Desktop, Cursor, or any MCP-compatible AI agent:
 │   ├── live_proof_preset.js   # Public-only verified Testnet tx links rendered in the UI
 │   ├── server.js              # Zero-dependency local Node.js HTTP server adapter
 │   └── cli.js                 # Terminal CLI for direct Stellar Testnet operations
+├── docs/
+│   ├── screenshots/               # Live 1280x800 PNG captures from deployed Cloudflare Worker
+│   └── orbit_escrow_demo_1080p.mp4 # 68s 1080p H.264 walkthrough demo video
 ├── tests/
 │   └── verify_all.mjs         # Unit, Worker HTTP, MCP contract & LIVE Stellar Testnet E2E suite
 ├── LIVE_TESTNET_PROOF.json    # Real verified Stellar Testnet tx hashes & proofs (zero secrets)

@@ -477,14 +477,18 @@ export function renderDashboardHtml({ baseUrl, config, liveProof }) {
     /* Forms */
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px;
     }
 
     .grid-3 {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 12px;
+    }
+
+    .grid-2 > *, .grid-3 > * {
+      min-width: 0;
     }
 
     .field {
@@ -492,6 +496,7 @@ export function renderDashboardHtml({ baseUrl, config, liveProof }) {
       flex-direction: column;
       gap: 6px;
       margin-bottom: 12px;
+      min-width: 0;
     }
 
     .field label {
@@ -499,8 +504,10 @@ export function renderDashboardHtml({ baseUrl, config, liveProof }) {
       font-weight: 600;
       color: var(--text-secondary);
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
+      gap: 6px;
     }
 
     input, textarea, select {
@@ -1060,7 +1067,7 @@ export function renderDashboardHtml({ baseUrl, config, liveProof }) {
         const net = await apiJson("/api/network");
         $("netStatusText").textContent = "Testnet Live · Ledger #" + net.sequence.toLocaleString();
         $("kpiLedger").textContent = "#" + net.sequence.toLocaleString();
-        $("kpiLedgerTime").textContent = "Closed " + new Date(net.closedAt).toLocaleTimeString();
+        $("kpiLedgerTime").textContent = "Closed " + new Date(net.closedAt).toISOString().slice(11, 19) + " UTC";
         $("kpiFee").textContent = (net.baseFeeStroops / 1e7).toFixed(5) + " XLM";
       } catch (e) {
         $("netStatusText").textContent = "Horizon Testnet (" + e.message + ")";
