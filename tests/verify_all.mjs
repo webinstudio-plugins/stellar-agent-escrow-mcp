@@ -114,15 +114,19 @@ async function runUnitAndContractTests() {
   assert.equal(health.status, 200);
   assert.equal(health.json.ok, true);
   assert.equal(health.json.vendor, "Webin Studio");
-  assert.equal(health.json.mcp.tools.length, 4);
-  logPass("GET /api/health returns service metadata and 4 MCP tools");
+  assert.equal(health.json.mcp.tools.length, 6);
+  assert.ok(health.json.endpoints.escrowMilestones);
+  assert.ok(health.json.endpoints.escrowArbitrate);
+  assert.ok(health.json.endpoints.x402Settle);
+  assert.ok(health.json.endpoints.audit);
+  logPass("GET /api/health returns service metadata, v2 endpoints, and 6 MCP tools");
 
   // GET /mcp discovery
   const mcpDisc = await callWorker("/mcp");
   assert.equal(mcpDisc.status, 200);
   assert.equal(mcpDisc.json.transport, "streamable-http");
-  assert.equal(mcpDisc.json.tools.length, 4);
-  logPass("GET /mcp returns Streamable HTTP MCP discovery payload");
+  assert.equal(mcpDisc.json.tools.length, 6);
+  logPass("GET /mcp returns Streamable HTTP MCP discovery payload (6 tools)");
 
   // POST /mcp initialize & tools/list
   const initRes = await callWorker("/mcp", {
@@ -144,8 +148,10 @@ async function runUnitAndContractTests() {
     "stellar_inspect_escrow_balance",
     "stellar_verify_receipt_tx",
     "stellar_build_sep7_escrow_uri",
+    "stellar_x402_challenge",
+    "stellar_audit_escrow_lifecycle",
   ]);
-  logPass("POST /mcp initialize and tools/list expose all 4 required Stellar MCP tools");
+  logPass("POST /mcp initialize and tools/list expose all 6 required Stellar MCP tools");
 
   // POST /mcp tools/call -> stellar_build_sep7_escrow_uri
   const sep7Rpc = await callWorker("/mcp", {
@@ -169,6 +175,44 @@ async function runUnitAndContractTests() {
   assert.ok(sep7Rpc.json.result.structuredContent.uri.startsWith("web+stellar:pay?"));
   logPass("POST /mcp tools/call stellar_build_sep7_escrow_uri succeeds");
 
+  // POST /mcp tools/call -> stellar_x402_challenge
+  const x402Rpc = await callWorker("/mcp", {
+    method: "POST",
+    body: {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "stellar_x402_challenge",
+        arguments: {
+          destination: samplePub,
+          amountXlm: "25",
+          taskSpecText: "Research dataset x402 quote",
+        },
+      },
+    },
+  });
+  assert.equal(x402Rpc.status, 200);
+  assert.equal(x402Rpc.json.result.isError, false);
+  assert.equal(x402Rpc.json.result.structuredContent.challenge.protocol, "x402-stellar-v1");
+  assert.ok(x402Rpc.json.result.structuredContent.headers["X-PAYMENT-REQUIRED"]);
+  logPass("POST /mcp tools/call stellar_x402_challenge returns valid x402-stellar-v1 payload");
+
+  // Real HTTP 402 Payment Required handshake without proof header
+  const x402Gate = await callWorker("/api/x402/settle", {
+    method: "POST",
+    body: {
+      destination: samplePub,
+      amountXlm: "25",
+      taskSpec: "Autonomous DeFi Liquidity Research Pack",
+    },
+  });
+  assert.equal(x402Gate.status, 402);
+  assert.equal(x402Gate.json.paymentRequired, true);
+  assert.ok(x402Gate.headers.get("www-authenticate")?.includes("x402-stellar"));
+  assert.ok(x402Gate.headers.get("x-payment-required"));
+  logPass("POST /api/x402/settle enforces genuine HTTP 402 Payment Required with X-PAYMENT-REQUIRED header");
+
   // Input validation guardrails
   const badAcc = await callWorker("/api/inspect?account=NOT_A_KEY");
   assert.equal(badAcc.status, 400);
@@ -176,7 +220,29 @@ async function runUnitAndContractTests() {
   assert.equal(badTx.status, 400);
   const badBal = await callWorker("/api/inspect?balanceId=abc");
   assert.equal(badBal.status, 400);
-  logPass("API input validation rejects malformed Stellar keys, tx hashes, and balance IDs with HTTP 400");
+  const badMilestones = await callWorker("/api/escrow/milestones", {
+    method: "POST",
+    body: {
+      clientSecret: Keypair.random().secret(),
+      workerPublicKey: samplePub,
+      milestones: [{ label: "Only 1", amountXlm: "10" }],
+      taskSpec: "Invalid single milestone",
+    },
+  });
+  assert.equal(badMilestones.status, 400);
+  const badArb = await callWorker("/api/escrow/arbitrate", {
+    method: "POST",
+    body: {
+      arbiterSecret: Keypair.random().secret(),
+      claimableBalanceId: "0".repeat(72),
+      clientPublicKey: samplePub,
+      workerPublicKey: Keypair.random().publicKey(),
+      workerSharePct: 150,
+      verdictReason: "Out of bounds share",
+    },
+  });
+  assert.equal(badArb.status, 400);
+  logPass("API input validation rejects malformed keys, tx hashes, balance IDs, milestones (<2), and arbitration pct (>100)");
 }
 
 async function runLiveTestnetE2E() {
@@ -188,20 +254,25 @@ async function runLiveTestnetE2E() {
   assert.ok(netRes.json.sequence > 0);
   logPass(`Connected live to Horizon Testnet — Ledger #${netRes.json.sequence} (closed ${netRes.json.closedAt})`);
 
-  // 1. Provision Client & Worker Agents via official Stellar Friendbot
-  console.log("  [LIVE] Provisioning Client Agent & Worker Agent via official Stellar Friendbot...");
-  const [clientRes, workerRes] = await Promise.all([
+  // 1. Provision Client, Worker & Arbiter Agents via official Stellar Friendbot
+  console.log("  [LIVE] Provisioning Client, Worker & Arbiter Agents via official Stellar Friendbot...");
+  const [clientRes, workerRes, arbiterRes] = await Promise.all([
     callWorker("/api/testnet/faucet", { method: "POST", body: { role: "client-agent" } }),
     callWorker("/api/testnet/faucet", { method: "POST", body: { role: "worker-agent" } }),
+    callWorker("/api/testnet/faucet", { method: "POST", body: { role: "arbiter-agent" } }),
   ]);
   assert.equal(clientRes.status, 201, `Client faucet failed: ${clientRes.text}`);
   assert.equal(workerRes.status, 201, `Worker faucet failed: ${workerRes.text}`);
+  assert.equal(arbiterRes.status, 201, `Arbiter faucet failed: ${arbiterRes.text}`);
   const client = clientRes.json;
   const workerAgent = workerRes.json;
+  const arbiterAgent = arbiterRes.json;
   assert.ok(client.publicKey.startsWith("G") && client.fundingTxHash.length === 64);
   assert.ok(workerAgent.publicKey.startsWith("G") && workerAgent.fundingTxHash.length === 64);
-  logPass(`Client funded on Testnet: ${client.publicKey} (tx ${client.fundingTxHash.slice(0, 12)}…)`);
-  logPass(`Worker funded on Testnet: ${workerAgent.publicKey} (tx ${workerAgent.fundingTxHash.slice(0, 12)}…)`);
+  assert.ok(arbiterAgent.publicKey.startsWith("G") && arbiterAgent.fundingTxHash.length === 64);
+  logPass(`Client funded on Testnet:  ${client.publicKey} (tx ${client.fundingTxHash.slice(0, 12)}…)`);
+  logPass(`Worker funded on Testnet:  ${workerAgent.publicKey} (tx ${workerAgent.fundingTxHash.slice(0, 12)}…)`);
+  logPass(`Arbiter funded on Testnet: ${arbiterAgent.publicKey} (tx ${arbiterAgent.fundingTxHash.slice(0, 12)}…)`);
 
   // 2. Flow A — Happy Path: Create 25 XLM Claimable Balance Escrow
   const taskSpec = {
@@ -349,10 +420,175 @@ async function runLiveTestnetE2E() {
   assert.equal(mcpPostBal.json.result.structuredContent.status, "CLAIMED_OR_NOT_FOUND");
   logPass("MCP stellar_inspect_escrow_balance confirmed Balance ID consumed on-chain (no double-claim)");
 
-  // 7. Flow B — Live Trustless Expiry Refund Safety Proof (10 XLM, 12s deadline)
-  console.log("\n  [LIVE] Running Flow B: Trustless Expiry Refund Safety Proof (10 XLM, 12s deadline)...");
+  // 6b. Live x402 HTTP 402 -> HTTP 200 Verification + MCP Lifecycle Audit
+  const x402Unpaid = await callWorker("/api/x402/settle", {
+    method: "POST",
+    body: {
+      destination: workerAgent.publicKey,
+      amountXlm: "25",
+      taskSpec,
+    },
+  });
+  assert.equal(x402Unpaid.status, 402);
+  const x402Paid = await callWorker("/api/x402/settle", {
+    method: "POST",
+    headers: { "X-STELLAR-ESCROW-TX": escrow.txHash },
+    body: {
+      minAmountXlm: "25",
+      expectedDestination: workerAgent.publicKey,
+      expectedTaskHash: escrow.taskHashSha256,
+    },
+  });
+  assert.equal(x402Paid.status, 200, `x402 live verification failed: ${x402Paid.text}`);
+  assert.equal(x402Paid.json.unlocked, true);
+  assert.equal(x402Paid.json.settlementMode, "ESCROW_LOCKED");
+  logPass(`Live Stellar x402 handshake verified: HTTP 402 -> HTTP 200 (attestation ${x402Paid.json.attestationSha256.slice(0, 14)}…)`);
+
+  const mcpAudit = await callWorker("/mcp", {
+    method: "POST",
+    body: {
+      jsonrpc: "2.0",
+      id: 13,
+      method: "tools/call",
+      params: {
+        name: "stellar_audit_escrow_lifecycle",
+        arguments: {
+          createTxHash: escrow.txHash,
+          settlementTxHash: claim.claimTxHash,
+          claimableBalanceId: escrow.claimableBalanceId,
+          deliverableText: canonicalDeliverable,
+          expectedTaskHash: escrow.taskHashSha256,
+        },
+      },
+    },
+  });
+  assert.equal(mcpAudit.status, 200);
+  assert.equal(mcpAudit.json.result.isError, false);
+  const lifecycleAudit = mcpAudit.json.result.structuredContent;
+  assert.equal(lifecycleAudit.lifecycleState, "RELEASED_WITH_RECEIPT");
+  assert.deepEqual(lifecycleAudit.stateMachinePath, ["CREATED", "FUNDED", "MILESTONE_VERIFIED", "RELEASED"]);
+  logPass(`MCP stellar_audit_escrow_lifecycle confirmed full state path: ${lifecycleAudit.stateMachinePath.join(" -> ")}`);
+
+  // 7. Flow B — Atomic Multi-Milestone Escrow (Single L1 Tx -> 2 Tranches -> Sequential Milestone Release)
+  console.log("\n  [LIVE] Running Flow B: Atomic 2-Milestone Tranche Escrow (10 XLM + 15 XLM in 1 Stellar Tx)...");
+  const milestoneSpec = {
+    taskId: "orbit-milestone-audit-2026-02",
+    title: "Autonomous AI Code Audit — 2-Milestone Tranche Escrow",
+    clientAgent: "Webin-Orchestrator-v2",
+    workerAgent: "SecAudit-Worker-v2",
+    tranches: ["M1: Threat Model & Static AST Scan (10 XLM)", "M2: Exploit PoC & Patch Verification (15 XLM)"],
+  };
+  const milestoneLockRes = await callWorker("/api/escrow/milestones", {
+    method: "POST",
+    body: {
+      clientSecret: client.secretKey,
+      workerPublicKey: workerAgent.publicKey,
+      arbiterPublicKey: arbiterAgent.publicKey,
+      taskSpec: milestoneSpec,
+      milestones: [
+        { label: "M1: Static AST & Dependency Audit", amountXlm: "10", deadlineSeconds: 1800 },
+        { label: "M2: Patch & Final Verification", amountXlm: "15", deadlineSeconds: 3600 },
+      ],
+    },
+  });
+  assert.equal(milestoneLockRes.status, 201, `Milestone escrow create failed: ${milestoneLockRes.text}`);
+  const milestoneEscrow = milestoneLockRes.json;
+  assert.equal(milestoneEscrow.status, "MULTI_MILESTONE_LOCKED_ON_CHAIN");
+  assert.equal(milestoneEscrow.milestones.length, 2);
+  assert.equal(milestoneEscrow.totalAmountXlm, "25.0000000");
+  logPass(`Atomic 2-Milestone Tx locked on Ledger #${milestoneEscrow.ledger}: tx ${milestoneEscrow.txHash}`);
+
+  const m1Deliverable = {
+    taskId: "orbit-milestone-audit-2026-02",
+    milestone: "M1",
+    astFindings: 0,
+    sbomVerified: true,
+    completedBy: "SecAudit-Worker-v2",
+  };
+  const m1ClaimRes = await callWorker("/api/escrow/claim", {
+    method: "POST",
+    body: {
+      workerSecret: workerAgent.secretKey,
+      claimableBalanceId: milestoneEscrow.milestones[0].claimableBalanceId,
+      deliverablePayload: m1Deliverable,
+      expectedTaskHash: milestoneEscrow.taskHashSha256,
+    },
+  });
+  assert.equal(m1ClaimRes.status, 200, `Milestone 1 claim failed: ${m1ClaimRes.text}`);
+  const m1Claim = m1ClaimRes.json;
+  logPass(`Milestone 1 (10 XLM) settled on Ledger #${m1Claim.ledger}: tx ${m1Claim.claimTxHash}`);
+
+  const m2Deliverable = {
+    taskId: "orbit-milestone-audit-2026-02",
+    milestone: "M2",
+    patchesVerified: 4,
+    zeroCriticalCvss: true,
+    completedBy: "SecAudit-Worker-v2",
+  };
+  const m2ClaimRes = await callWorker("/api/escrow/claim", {
+    method: "POST",
+    body: {
+      workerSecret: workerAgent.secretKey,
+      claimableBalanceId: milestoneEscrow.milestones[1].claimableBalanceId,
+      deliverablePayload: m2Deliverable,
+      expectedTaskHash: milestoneEscrow.taskHashSha256,
+    },
+  });
+  assert.equal(m2ClaimRes.status, 200, `Milestone 2 claim failed: ${m2ClaimRes.text}`);
+  const m2Claim = m2ClaimRes.json;
+  logPass(`Milestone 2 (15 XLM) settled on Ledger #${m2Claim.ledger}: tx ${m2Claim.claimTxHash}`);
+
+  // 8. Flow C — On-Chain Arbiter Dispute Resolution & Atomic 40/60 Split/Clawback
+  console.log("\n  [LIVE] Running Flow C: On-Chain Arbiter Dispute Resolution (12 XLM -> 40% Worker / 60% Client Refund)...");
+  const disputeSpec = {
+    taskId: "orbit-dispute-arb-2026-03",
+    title: "Multi-Agent Research Dossier — Arbiter-Guarded Dispute Resolution",
+    sla: "Partial delivery dispute resolved atomically by on-chain Arbiter with SHA-256 verdict receipt",
+  };
+  const disputeLockRes = await callWorker("/api/escrow/create", {
+    method: "POST",
+    body: {
+      clientSecret: client.secretKey,
+      workerPublicKey: workerAgent.publicKey,
+      arbiterPublicKey: arbiterAgent.publicKey,
+      amountXlm: "12",
+      deadlineSeconds: 1800,
+      taskSpec: disputeSpec,
+    },
+  });
+  assert.equal(disputeLockRes.status, 201, `Dispute escrow lock failed: ${disputeLockRes.text}`);
+  const disputeEscrow = disputeLockRes.json;
+  logPass(`Arbiter-Guarded Escrow (12 XLM) locked on Ledger #${disputeEscrow.ledger}: tx ${disputeEscrow.txHash}`);
+
+  const arbRes = await callWorker("/api/escrow/arbitrate", {
+    method: "POST",
+    body: {
+      arbiterSecret: arbiterAgent.secretKey,
+      claimableBalanceId: disputeEscrow.claimableBalanceId,
+      clientPublicKey: client.publicKey,
+      workerPublicKey: workerAgent.publicKey,
+      workerSharePct: 40,
+      verdictReason: "Worker delivered 40% of benchmark dataset prior to timeout; 60% atomically clawed back to Client.",
+    },
+  });
+  assert.equal(arbRes.status, 200, `Arbiter dispute resolution failed: ${arbRes.text}`);
+  const arbitration = arbRes.json;
+  assert.equal(arbitration.status, "DISPUTE_ARBITRATED_ON_CHAIN");
+  assert.equal(arbitration.workerPayoutXlm, "4.8000000");
+  assert.equal(arbitration.clientRefundXlm, "7.2000000");
+  const arbAudit = await callWorker(
+    `/api/audit?createTx=${disputeEscrow.txHash}&settlementTx=${arbitration.arbitrationTxHash}&balanceId=${disputeEscrow.claimableBalanceId}`
+  );
+  assert.equal(arbAudit.status, 200);
+  assert.equal(arbAudit.json.lifecycleState, "DISPUTED_AND_ARBITRATED");
+  logPass(
+    `On-chain Arbitration Verdict settled on Ledger #${arbitration.ledger}: ${arbitration.workerPayoutXlm} XLM Worker / ${arbitration.clientRefundXlm} XLM Client (key ${arbitration.verdictDataKey})`
+  );
+
+  // 9. Flow D — Live Trustless Expiry Refund Safety Proof (10 XLM, 12s deadline)
+  console.log("\n  [LIVE] Running Flow D: Trustless Expiry Refund Safety Proof (10 XLM, 12s deadline)...");
   const refundSpec = {
-    taskId: "orbit-timeout-refund-proof-02",
+    taskId: "orbit-timeout-refund-proof-04",
     title: "Unfulfilled Task — Trustless Client Expiry Refund Verification",
     sla: "If Worker fails to deliver within 12s, Client reclaims 10 XLM without Worker signature",
   };
@@ -401,8 +637,8 @@ async function runLiveTestnetE2E() {
   assert.equal((await directReclaimRes.json()).successful, true);
   logPass(`Trustless Expiry Refund settled on Ledger #${reclaim.ledger}: tx ${reclaim.reclaimTxHash}`);
 
-  // 8. Flow C — Native Layer-1 Multi-Signature Threshold Proof (2-of-2 Agent + Human Co-Signer)
-  console.log("\n  [LIVE] Running Flow C: Native Layer-1 2-of-2 Multi-Sig Threshold Proof...");
+  // 10. Flow E — Native Layer-1 Multi-Signature Threshold Proof (2-of-2 Agent + Human Co-Signer)
+  console.log("\n  [LIVE] Running Flow E: Native Layer-1 2-of-2 Multi-Sig Threshold Proof...");
   const humanCosignerPub = Keypair.random().publicKey();
   const multisigRes = await callWorker("/api/multisig/configure", {
     method: "POST",
@@ -421,7 +657,7 @@ async function runLiveTestnetE2E() {
   assert.equal(clientInspectRes.json.thresholds.med_threshold, 2);
   logPass(`2-of-2 Multi-Sig confirmed on Ledger #${multisig.ledger}: tx ${multisig.txHash}`);
 
-  // 9. Build Public-Only Proof Artifact (ZERO SECRET KEYS!)
+  // 11. Build Public-Only Proof Artifact (ZERO SECRET KEYS!)
   const proofDocument = {
     project: "OrbitEscrow — Verifiable AI Agent Task Escrow & Instant Micro-Settlement Protocol",
     hackathon: "Stellar Hacks: Full Orbit (DoraHacks)",
@@ -438,10 +674,13 @@ async function runLiveTestnetE2E() {
       workerAgentPublicKey: workerAgent.publicKey,
       workerFriendbotTxHash: workerAgent.fundingTxHash,
       workerStellarExpertUrl: workerAgent.stellarExpertAccountUrl,
+      arbiterAgentPublicKey: arbiterAgent.publicKey,
+      arbiterFriendbotTxHash: arbiterAgent.fundingTxHash,
+      arbiterStellarExpertUrl: arbiterAgent.stellarExpertAccountUrl,
       humanCosignerPublicKey: humanCosignerPub,
     },
     happyPath: {
-      description: "25 XLM Task Escrow locked with SHA-256 Memo.hash + time-bound predicates, then atomically claimed by Worker with ManageData SHA-256 receipt",
+      description: "25 XLM Task Escrow locked with SHA-256 Memo.hash + time-bound predicates, verified via Stellar x402 HTTP 402->200 handshake, then atomically claimed by Worker with ManageData SHA-256 receipt",
       clientPublicKey: client.publicKey,
       workerPublicKey: workerAgent.publicKey,
       amountXlm: escrow.amountXlm,
@@ -460,7 +699,57 @@ async function runLiveTestnetE2E() {
       claimLedger: claim.ledger,
       claimStellarExpertUrl: claim.stellarExpertTxUrl,
       workerSettledBalanceXlm: claim.workerNewBalanceXlm,
+      x402AttestationSha256: x402Paid.json.attestationSha256,
       mcpCryptographicVerification: v,
+      mcpLifecycleAudit: lifecycleAudit,
+    },
+    milestonePath: {
+      description: "Single atomic Stellar L1 transaction locking 2 staggered Claimable Balance tranches (10 XLM + 15 XLM = 25 XLM), released sequentially with ManageData SHA-256 receipts",
+      totalAmountXlm: milestoneEscrow.totalAmountXlm,
+      taskHashSha256: milestoneEscrow.taskHashSha256,
+      createTxHash: milestoneEscrow.txHash,
+      createLedger: milestoneEscrow.ledger,
+      createStellarExpertUrl: milestoneEscrow.stellarExpertTxUrl,
+      tranches: [
+        {
+          label: milestoneEscrow.milestones[0].label,
+          amountXlm: milestoneEscrow.milestones[0].amountXlm,
+          claimableBalanceId: milestoneEscrow.milestones[0].claimableBalanceId,
+          claimTxHash: m1Claim.claimTxHash,
+          claimLedger: m1Claim.ledger,
+          receiptDataKey: m1Claim.receiptDataKey,
+          deliverableSha256: m1Claim.deliverableSha256,
+          claimStellarExpertUrl: m1Claim.stellarExpertTxUrl,
+        },
+        {
+          label: milestoneEscrow.milestones[1].label,
+          amountXlm: milestoneEscrow.milestones[1].amountXlm,
+          claimableBalanceId: milestoneEscrow.milestones[1].claimableBalanceId,
+          claimTxHash: m2Claim.claimTxHash,
+          claimLedger: m2Claim.ledger,
+          receiptDataKey: m2Claim.receiptDataKey,
+          deliverableSha256: m2Claim.deliverableSha256,
+          claimStellarExpertUrl: m2Claim.stellarExpertTxUrl,
+        },
+      ],
+    },
+    arbitrationPath: {
+      description: "12 XLM Arbiter-guarded escrow resolved atomically on-chain via claim + 40% Worker payout (4.8 XLM) + 60% Client clawback (7.2 XLM) + ManageData orbit_arb_* SHA-256 verdict",
+      amountXlm: disputeEscrow.amountXlm,
+      claimableBalanceId: disputeEscrow.claimableBalanceId,
+      arbiterPublicKey: arbiterAgent.publicKey,
+      createTxHash: disputeEscrow.txHash,
+      createLedger: disputeEscrow.ledger,
+      createStellarExpertUrl: disputeEscrow.stellarExpertTxUrl,
+      arbitrationTxHash: arbitration.arbitrationTxHash,
+      arbitrationLedger: arbitration.ledger,
+      arbitrationStellarExpertUrl: arbitration.stellarExpertTxUrl,
+      ruling: arbitration.ruling,
+      workerSharePct: arbitration.workerSharePct,
+      workerPayoutXlm: arbitration.workerPayoutXlm,
+      clientRefundXlm: arbitration.clientRefundXlm,
+      verdictDataKey: arbitration.verdictDataKey,
+      verdictSha256: arbitration.verdictSha256,
     },
     expiryRefundPath: {
       description: "10 XLM Escrow with 12-second TTL; premature Client reclaim rejected (409), then automatically reclaimed by Client on-chain after ledger expiry without Worker signature",
@@ -493,12 +782,13 @@ async function runLiveTestnetE2E() {
   assert.equal(/S[A-Z2-7]{55}/.test(proofJson), false, "CRITICAL: Secret seed pattern detected in proof output!");
   assert.equal(proofJson.includes(client.secretKey), false, "CRITICAL: Client secret detected in proof output!");
   assert.equal(proofJson.includes(workerAgent.secretKey), false, "CRITICAL: Worker secret detected in proof output!");
+  assert.equal(proofJson.includes(arbiterAgent.secretKey), false, "CRITICAL: Arbiter secret detected in proof output!");
 
   const proofPath = path.join(ROOT_DIR, "LIVE_TESTNET_PROOF.json");
   await fs.writeFile(proofPath, `${proofJson}\n`, "utf8");
   logPass(`Wrote public-only verified proof to ${proofPath} (0 secrets verified)`);
 
-  // Update src/live_proof_preset.js so Web UI embeds the real live verified Testnet proof links!
+  // Update src/live_proof_preset.js so Web UI embeds all 5 real live verified Testnet proof tracks!
   const presetModule = `/**
  * Verified Live Stellar Testnet Proof Preset (Public Keys, Balance IDs & Tx Hashes ONLY — Zero Secrets).
  * Auto-updated by \`tests/verify_all.mjs --live\`.
@@ -507,6 +797,11 @@ export const LIVE_PROOF_PRESET = ${JSON.stringify(
     {
       network: "testnet",
       generatedAt: proofDocument.generatedAt,
+      accounts: {
+        clientAgentPublicKey: proofDocument.accounts.clientAgentPublicKey,
+        workerAgentPublicKey: proofDocument.accounts.workerAgentPublicKey,
+        arbiterAgentPublicKey: proofDocument.accounts.arbiterAgentPublicKey,
+      },
       happyPath: {
         clientPublicKey: proofDocument.happyPath.clientPublicKey,
         workerPublicKey: proofDocument.happyPath.workerPublicKey,
@@ -522,11 +817,36 @@ export const LIVE_PROOF_PRESET = ${JSON.stringify(
         claimTxHash: proofDocument.happyPath.claimTxHash,
         claimLedger: proofDocument.happyPath.claimLedger,
         claimStellarExpertUrl: proofDocument.happyPath.claimStellarExpertUrl,
+        x402AttestationSha256: proofDocument.happyPath.x402AttestationSha256,
+      },
+      milestonePath: {
+        totalAmountXlm: proofDocument.milestonePath.totalAmountXlm,
+        createTxHash: proofDocument.milestonePath.createTxHash,
+        createLedger: proofDocument.milestonePath.createLedger,
+        createStellarExpertUrl: proofDocument.milestonePath.createStellarExpertUrl,
+        tranches: proofDocument.milestonePath.tranches,
+      },
+      arbitrationPath: {
+        amountXlm: proofDocument.arbitrationPath.amountXlm,
+        claimableBalanceId: proofDocument.arbitrationPath.claimableBalanceId,
+        arbiterPublicKey: proofDocument.arbitrationPath.arbiterPublicKey,
+        createTxHash: proofDocument.arbitrationPath.createTxHash,
+        createLedger: proofDocument.arbitrationPath.createLedger,
+        createStellarExpertUrl: proofDocument.arbitrationPath.createStellarExpertUrl,
+        arbitrationTxHash: proofDocument.arbitrationPath.arbitrationTxHash,
+        arbitrationLedger: proofDocument.arbitrationPath.arbitrationLedger,
+        arbitrationStellarExpertUrl: proofDocument.arbitrationPath.arbitrationStellarExpertUrl,
+        ruling: proofDocument.arbitrationPath.ruling,
+        workerPayoutXlm: proofDocument.arbitrationPath.workerPayoutXlm,
+        clientRefundXlm: proofDocument.arbitrationPath.clientRefundXlm,
+        verdictDataKey: proofDocument.arbitrationPath.verdictDataKey,
+        verdictSha256: proofDocument.arbitrationPath.verdictSha256,
       },
       expiryRefundPath: {
         amountXlm: proofDocument.expiryRefundPath.amountXlm,
         claimableBalanceId: proofDocument.expiryRefundPath.claimableBalanceId,
         createTxHash: proofDocument.expiryRefundPath.createTxHash,
+        createLedger: proofDocument.expiryRefundPath.createLedger,
         createStellarExpertUrl: proofDocument.expiryRefundPath.createStellarExpertUrl,
         reclaimTxHash: proofDocument.expiryRefundPath.reclaimTxHash,
         reclaimLedger: proofDocument.expiryRefundPath.reclaimLedger,
@@ -535,6 +855,7 @@ export const LIVE_PROOF_PRESET = ${JSON.stringify(
       multisigGovernancePath: {
         accountPublicKey: proofDocument.multisigGovernancePath.accountPublicKey,
         txHash: proofDocument.multisigGovernancePath.txHash,
+        ledger: proofDocument.multisigGovernancePath.ledger,
         stellarExpertUrl: proofDocument.multisigGovernancePath.stellarExpertUrl,
       },
     },
@@ -543,7 +864,7 @@ export const LIVE_PROOF_PRESET = ${JSON.stringify(
   )};
 `;
   await fs.writeFile(path.join(ROOT_DIR, "src", "live_proof_preset.js"), presetModule, "utf8");
-  logPass("Updated src/live_proof_preset.js with live verified Testnet transaction links");
+  logPass("Updated src/live_proof_preset.js with all 5 live verified Testnet transaction tracks");
 }
 
 async function main() {

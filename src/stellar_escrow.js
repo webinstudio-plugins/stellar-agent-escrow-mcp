@@ -863,6 +863,7 @@ export async function inspectAccount(publicKey, config = DEFAULT_CONFIG) {
 
   const decodedData = {};
   const orbitReceipts = [];
+  const orbitArbitrations = [];
   for (const [key, b64Value] of Object.entries(accountRaw.data || {})) {
     const decoded = base64ToUtf8(b64Value);
     decodedData[key] = decoded;
@@ -871,6 +872,12 @@ export async function inspectAccount(publicKey, config = DEFAULT_CONFIG) {
         key,
         balanceSuffix: key.replace(/^orbit_rcpt_/, ""),
         deliverableSha256: decoded,
+      });
+    } else if (key.startsWith("orbit_arb_")) {
+      orbitArbitrations.push({
+        key,
+        balanceSuffix: key.replace(/^orbit_arb_/, ""),
+        verdictSha256: decoded,
       });
     }
   }
@@ -919,6 +926,7 @@ export async function inspectAccount(publicKey, config = DEFAULT_CONFIG) {
     multisigEnabled: signers.length > 1 || Number(accountRaw.thresholds?.med_threshold || 0) > 1,
     signers,
     orbitReceipts,
+    orbitArbitrations,
     dataEntries: decodedData,
     activeClaimableBalances,
     recentTransactions,
@@ -1020,6 +1028,15 @@ export async function inspectAndVerifyTransaction(
         valueDecoded: op.value ? base64ToUtf8(op.value) : null,
       };
     }
+    if (op.type === "payment") {
+      return {
+        ...base,
+        from: op.from,
+        to: op.to,
+        asset: op.asset_type === "native" ? "XLM" : `${op.asset_code}:${op.asset_issuer}`,
+        amount: op.amount,
+      };
+    }
     if (op.type === "set_options") {
       return {
         ...base,
@@ -1034,7 +1051,10 @@ export async function inspectAndVerifyTransaction(
   });
 
   const receiptOps = operations.filter(
-    (o) => o.type === "manage_data" && typeof o.name === "string" && o.name.startsWith("orbit_rcpt_")
+    (o) =>
+      o.type === "manage_data" &&
+      typeof o.name === "string" &&
+      (o.name.startsWith("orbit_rcpt_") || o.name.startsWith("orbit_arb_"))
   );
 
   let verification = null;
@@ -1077,10 +1097,596 @@ export async function inspectAndVerifyTransaction(
     operations,
     orbitReceiptsAnchored: receiptOps.map((r) => ({
       key: r.name,
+      kind: r.name.startsWith("orbit_arb_") ? "arbitration_verdict" : "deliverable_receipt",
       deliverableSha256: r.valueDecoded,
     })),
     verification,
     stellarExpertTxUrl: `${cfg.explorerBaseUrl}/tx/${tx.hash}`,
     horizonTxUrl: `${cfg.horizonUrl}/transactions/${tx.hash}`,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 7. Atomic Multi-Milestone Task Escrow (Single L1 Tx, N Tranche Balances)   */
+/* -------------------------------------------------------------------------- */
+
+export async function createMilestoneEscrow({
+  clientSecret,
+  workerPublicKey,
+  milestones = [],
+  taskSpec,
+  arbiterPublicKey = null,
+  config = DEFAULT_CONFIG,
+}) {
+  const cfg = resolveConfig(config);
+  const clientKeypair = Keypair.fromSecret(assertSecretKey(clientSecret, "clientSecret"));
+  const clientPublicKey = clientKeypair.publicKey();
+  const workerPub = assertPublicKey(workerPublicKey, "workerPublicKey");
+
+  if (clientPublicKey === workerPub) {
+    throw new EscrowError("Client Agent and Worker Agent must be distinct Stellar accounts", 400);
+  }
+
+  if (!Array.isArray(milestones) || milestones.length < 2 || milestones.length > 5) {
+    throw new EscrowError("milestones must contain between 2 and 5 tranches for atomic multi-milestone escrow", 400);
+  }
+
+  if (taskSpec === undefined || taskSpec === null || (typeof taskSpec === "string" && taskSpec.trim() === "")) {
+    throw new EscrowError("taskSpec is required to anchor an immutable SHA-256 task commitment on-chain", 400);
+  }
+
+  let arbiterPub = null;
+  if (arbiterPublicKey && String(arbiterPublicKey).trim() !== "") {
+    arbiterPub = assertPublicKey(arbiterPublicKey, "arbiterPublicKey");
+    if (arbiterPub === clientPublicKey || arbiterPub === workerPub) {
+      throw new EscrowError("arbiterPublicKey must differ from Client and Worker accounts", 400);
+    }
+  }
+
+  let totalStroops = 0;
+  const normalizedMilestones = milestones.map((m, idx) => {
+    const label = String(m?.label || `Milestone ${idx + 1}`).trim().slice(0, 80);
+    const amountXlm = formatXlmAmount(m?.amountXlm);
+    const ttl = Number(m?.deadlineSeconds ?? 3600 * (idx + 1));
+    if (!Number.isFinite(ttl) || ttl < 10 || ttl > 2592000) {
+      throw new EscrowError(`Milestone #${idx + 1} deadlineSeconds must be between 10 and 2,592,000 seconds`, 400);
+    }
+    totalStroops += Math.round(Number(amountXlm) * 1e7);
+    return { index: idx, label, amountXlm, deadlineSeconds: Math.floor(ttl) };
+  });
+
+  if (totalStroops > 100000 * 1e7) {
+    throw new EscrowError("Total multi-milestone escrow amount exceeds Testnet safety cap (100,000 XLM)", 400);
+  }
+  const totalAmountXlm = (totalStroops / 1e7).toFixed(7);
+
+  const canonicalTaskSpec = canonicalizePayload(taskSpec);
+  const taskHashSha256 = await sha256Hex(canonicalTaskSpec);
+
+  const [{ account: clientAccount }, ledgerInfo] = await Promise.all([
+    loadHorizonAccount(clientPublicKey, cfg),
+    getHorizonLedgerInfo(cfg),
+  ]);
+
+  const fee = String(
+    Math.max(Number(BASE_FEE) * normalizedMilestones.length, ledgerInfo.baseFeeStroops * (normalizedMilestones.length + 1))
+  );
+  const builder = new TransactionBuilder(clientAccount, {
+    fee,
+    networkPassphrase: cfg.networkPassphrase,
+    timebounds: {
+      minTime: 0,
+      maxTime: ledgerInfo.ledgerEpoch + 180,
+    },
+  });
+
+  const plannedTranches = normalizedMilestones.map((m) => {
+    const deadlineEpoch = ledgerInfo.ledgerEpoch + m.deadlineSeconds;
+    const deadlineIso = new Date(deadlineEpoch * 1000).toISOString();
+    const beforeDeadline = Claimant.predicateBeforeAbsoluteTime(String(deadlineEpoch));
+    const afterDeadline = Claimant.predicateNot(Claimant.predicateBeforeAbsoluteTime(String(deadlineEpoch)));
+    const claimants = [
+      new Claimant(workerPub, beforeDeadline),
+      new Claimant(clientPublicKey, afterDeadline),
+    ];
+    if (arbiterPub) {
+      claimants.push(
+        new Claimant(arbiterPub, Claimant.predicateBeforeAbsoluteTime(String(deadlineEpoch + 86400)))
+      );
+    }
+    builder.addOperation(
+      Operation.createClaimableBalance({
+        asset: Asset.native(),
+        amount: m.amountXlm,
+        claimants,
+      })
+    );
+    return {
+      ...m,
+      deadlineEpoch,
+      deadlineIso,
+      predicates: {
+        worker: `Claimable before ${deadlineIso} (epoch ${deadlineEpoch})`,
+        clientRefund: `Reclaimable on/after ${deadlineIso} (epoch ${deadlineEpoch})`,
+        ...(arbiterPub
+          ? { arbiter: `Dispute window until ${new Date((deadlineEpoch + 86400) * 1000).toISOString()}` }
+          : {}),
+      },
+    };
+  });
+
+  const tx = builder.addMemo(Memo.hash(taskHashSha256)).build();
+  tx.sign(clientKeypair);
+
+  const signedXdr = tx.toXDR();
+  const submitted = await submitTransactionXdr(signedXdr, cfg);
+
+  const tranchesWithIds = plannedTranches.map((t) => {
+    const claimableBalanceId = tx.getClaimableBalanceId(t.index);
+    return {
+      ...t,
+      claimableBalanceId,
+      horizonBalanceUrl: `${cfg.horizonUrl}/claimable_balances/${claimableBalanceId}`,
+    };
+  });
+
+  const sep7 = buildSep7EscrowUri({
+    destination: workerPub,
+    amountXlm: totalAmountXlm,
+    taskHashSha256,
+    message: `OrbitEscrow ${tranchesWithIds.length}-Milestone (${totalAmountXlm} XLM)`,
+    config: cfg,
+  });
+
+  let clientRemainingBalanceXlm = null;
+  try {
+    const { raw } = await loadHorizonAccount(clientPublicKey, cfg);
+    clientRemainingBalanceXlm = extractNativeXlmBalance(raw);
+  } catch {
+    // Non-fatal
+  }
+
+  return {
+    status: "MULTI_MILESTONE_LOCKED_ON_CHAIN",
+    network: cfg.network,
+    txHash: submitted.hash,
+    ledger: Number(submitted.ledger),
+    operationCount: tranchesWithIds.length,
+    totalAmountXlm,
+    asset: "XLM",
+    clientPublicKey,
+    workerPublicKey: workerPub,
+    arbiterPublicKey: arbiterPub,
+    clientRemainingBalanceXlm,
+    taskHashSha256,
+    canonicalTaskSpec,
+    milestones: tranchesWithIds,
+    sep7PayUri: sep7.uri,
+    stellarExpertTxUrl: `${cfg.explorerBaseUrl}/tx/${submitted.hash}`,
+    horizonTxUrl: `${cfg.horizonUrl}/transactions/${submitted.hash}`,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 8. On-Chain Arbiter Dispute Resolution & Atomic Clawback / Split           */
+/* -------------------------------------------------------------------------- */
+
+export async function arbitrateDisputedEscrow({
+  arbiterSecret,
+  claimableBalanceId,
+  clientPublicKey,
+  workerPublicKey,
+  workerSharePct = 0,
+  verdictReason,
+  config = DEFAULT_CONFIG,
+}) {
+  const cfg = resolveConfig(config);
+  const arbiterKeypair = Keypair.fromSecret(assertSecretKey(arbiterSecret, "arbiterSecret"));
+  const arbiterPublicKey = arbiterKeypair.publicKey();
+  const balanceId = assertBalanceId(claimableBalanceId);
+  const clientPub = assertPublicKey(clientPublicKey, "clientPublicKey");
+  const workerPub = assertPublicKey(workerPublicKey, "workerPublicKey");
+
+  if (arbiterPublicKey === clientPub || arbiterPublicKey === workerPub) {
+    throw new EscrowError("Arbiter account must be distinct from Client and Worker accounts", 400);
+  }
+
+  const pct = Number(workerSharePct);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+    throw new EscrowError("workerSharePct must be a number between 0 (100% Client clawback) and 100 (100% Worker payout)", 400);
+  }
+
+  if (verdictReason === undefined || verdictReason === null || (typeof verdictReason === "string" && verdictReason.trim() === "")) {
+    throw new EscrowError("verdictReason is required to anchor an immutable SHA-256 arbitration verdict on-chain", 400);
+  }
+
+  const [balanceRaw, { account: arbiterAccount }, ledgerInfo] = await Promise.all([
+    horizonFetch(`/claimable_balances/${balanceId}`, cfg),
+    loadHorizonAccount(arbiterPublicKey, cfg),
+    getHorizonLedgerInfo(cfg),
+  ]);
+
+  const arbiterClaimant = (balanceRaw.claimants || []).find((c) => c.destination === arbiterPublicKey);
+  if (!arbiterClaimant) {
+    throw new EscrowError(
+      `Arbiter account ${arbiterPublicKey} is not an authorized dispute claimant on balance ${balanceId}`,
+      403
+    );
+  }
+
+  const arbiterAllowedNow = evaluatePredicateNow(arbiterClaimant.predicate, ledgerInfo.ledgerEpoch);
+  if (!arbiterAllowedNow) {
+    throw new EscrowError(
+      `Arbiter dispute window is closed on Stellar ledger (predicate: ${describePredicate(arbiterClaimant.predicate)})`,
+      409
+    );
+  }
+
+  const totalStroops = Math.round(Number(balanceRaw.amount) * 1e7);
+  const workerStroops = Math.round((totalStroops * pct) / 100);
+  const clientStroops = totalStroops - workerStroops;
+  const workerAmountXlm = (workerStroops / 1e7).toFixed(7);
+  const clientAmountXlm = (clientStroops / 1e7).toFixed(7);
+
+  const canonicalVerdict = canonicalizePayload({
+    balanceId,
+    arbiterPublicKey,
+    clientPublicKey: clientPub,
+    workerPublicKey: workerPub,
+    totalAmountXlm: balanceRaw.amount,
+    workerSharePct: pct,
+    workerAmountXlm,
+    clientAmountXlm,
+    verdictReason,
+    resolvedAtLedger: ledgerInfo.sequence,
+  });
+  const verdictSha256 = await sha256Hex(canonicalVerdict);
+  const verdictDataKey = `orbit_arb_${balanceId.slice(-12)}`;
+
+  const opCount = 2 + (workerStroops > 0 ? 1 : 0) + (clientStroops > 0 ? 1 : 0);
+  const fee = String(Math.max(Number(BASE_FEE) * opCount, ledgerInfo.baseFeeStroops * (opCount + 1)));
+
+  const builder = new TransactionBuilder(arbiterAccount, {
+    fee,
+    networkPassphrase: cfg.networkPassphrase,
+    timebounds: {
+      minTime: 0,
+      maxTime: ledgerInfo.ledgerEpoch + 180,
+    },
+  }).addOperation(
+    Operation.claimClaimableBalance({
+      balanceId,
+    })
+  );
+
+  const atomicOperations = ["claim_claimable_balance"];
+  if (workerStroops > 0) {
+    builder.addOperation(
+      Operation.payment({
+        destination: workerPub,
+        asset: Asset.native(),
+        amount: workerAmountXlm,
+      })
+    );
+    atomicOperations.push("payment_worker");
+  }
+  if (clientStroops > 0) {
+    builder.addOperation(
+      Operation.payment({
+        destination: clientPub,
+        asset: Asset.native(),
+        amount: clientAmountXlm,
+      })
+    );
+    atomicOperations.push("payment_client_refund");
+  }
+
+  builder.addOperation(
+    Operation.manageData({
+      name: verdictDataKey,
+      value: verdictSha256,
+    })
+  );
+  atomicOperations.push("manage_data_verdict", "memo_hash");
+
+  const tx = builder.addMemo(Memo.hash(verdictSha256)).build();
+  tx.sign(arbiterKeypair);
+  const submitted = await submitTransactionXdr(tx.toXDR(), cfg);
+
+  let clientNewBalanceXlm = null;
+  let workerNewBalanceXlm = null;
+  try {
+    const [cRes, wRes] = await Promise.all([
+      loadHorizonAccount(clientPub, cfg),
+      loadHorizonAccount(workerPub, cfg),
+    ]);
+    clientNewBalanceXlm = extractNativeXlmBalance(cRes.raw);
+    workerNewBalanceXlm = extractNativeXlmBalance(wRes.raw);
+  } catch {
+    // Non-fatal
+  }
+
+  const rulingLabel =
+    pct === 0 ? "FULL_CLIENT_CLAWBACK" : pct === 100 ? "FULL_WORKER_RELEASE" : `SPLIT_${pct}_WORKER_${100 - pct}_CLIENT`;
+
+  return {
+    status: "DISPUTE_ARBITRATED_ON_CHAIN",
+    ruling: rulingLabel,
+    network: cfg.network,
+    arbitrationTxHash: submitted.hash,
+    ledger: Number(submitted.ledger),
+    claimableBalanceId: balanceId,
+    totalDisputedXlm: balanceRaw.amount,
+    workerSharePct: pct,
+    workerPayoutXlm: workerAmountXlm,
+    clientRefundXlm: clientAmountXlm,
+    arbiterPublicKey,
+    clientPublicKey: clientPub,
+    workerPublicKey: workerPub,
+    clientNewBalanceXlm,
+    workerNewBalanceXlm,
+    verdictDataKey,
+    verdictSha256,
+    canonicalVerdict,
+    atomicOperations,
+    stellarExpertTxUrl: `${cfg.explorerBaseUrl}/tx/${submitted.hash}`,
+    horizonTxUrl: `${cfg.horizonUrl}/transactions/${submitted.hash}`,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 9. Stellar x402 (HTTP 402 Payment Required) Agent Challenge & Gate         */
+/* -------------------------------------------------------------------------- */
+
+export async function buildX402Challenge({
+  destination,
+  amountXlm = "25",
+  resource = "/api/x402/settle",
+  taskSpec = "OrbitEscrow Autonomous Agent Research Deliverable",
+  deadlineSeconds = 3600,
+  baseUrl = "https://orbit-escrow-stellar.thenthenthen.workers.dev",
+  config = DEFAULT_CONFIG,
+}) {
+  const cfg = resolveConfig(config);
+  const dest = assertPublicKey(destination, "destination");
+  const formattedAmount = formatXlmAmount(amountXlm);
+  const canonicalTaskSpec = canonicalizePayload(taskSpec);
+  const taskHashSha256 = await sha256Hex(canonicalTaskSpec);
+
+  const sep7 = buildSep7EscrowUri({
+    destination: dest,
+    amountXlm: formattedAmount,
+    taskHashSha256,
+    message: `OrbitEscrow x402 Quote (${formattedAmount} XLM)`,
+    config: cfg,
+  });
+
+  const challenge = {
+    protocol: "x402-stellar-v1",
+    status: 402,
+    scheme: "stellar-claimable-balance",
+    network: cfg.network,
+    networkPassphrase: cfg.networkPassphrase,
+    asset: "XLM",
+    amountXlm: formattedAmount,
+    destination: dest,
+    resource,
+    deadlineSeconds: Number(deadlineSeconds) || 3600,
+    taskHashSha256,
+    canonicalTaskSpec,
+    sep7PayUri: sep7.uri,
+    verifyHeader: "X-STELLAR-ESCROW-TX",
+    verifyEndpoint: `${baseUrl.replace(/\/+$/, "")}/api/x402/settle`,
+    instructions:
+      "Lock or settle an on-chain Stellar Testnet Claimable Balance matching amountXlm and taskHashSha256, then retry with header X-STELLAR-ESCROW-TX: <64-hex-tx-hash>.",
+  };
+
+  const paymentRequiredHeader = bytesToBase64(new TextEncoder().encode(JSON.stringify(challenge)));
+  return {
+    challenge,
+    headers: {
+      "WWW-Authenticate": `x402-stellar network="${cfg.network}", asset="XLM", amount="${formattedAmount}", destination="${dest}"`,
+      "X-PAYMENT-REQUIRED": paymentRequiredHeader,
+      "X-STELLAR-TASK-SHA256": taskHashSha256,
+    },
+  };
+}
+
+export async function verifyX402Settlement({
+  txHash,
+  minAmountXlm = null,
+  expectedTaskHash = null,
+  expectedDestination = null,
+  deliverablePayload = null,
+  config = DEFAULT_CONFIG,
+}) {
+  const cfg = resolveConfig(config);
+  const txReport = await inspectAndVerifyTransaction(txHash, {
+    deliverablePayload,
+    expectedTaskHash,
+    config: cfg,
+  });
+
+  if (!txReport.successful) {
+    throw new EscrowError(`Transaction ${txReport.txHash} failed on Stellar ledger #${txReport.ledger}`, 402);
+  }
+
+  const createOp = txReport.operations.find((o) => o.type === "create_claimable_balance");
+  const claimOp = txReport.operations.find((o) => o.type === "claim_claimable_balance");
+  const payOp = txReport.operations.find((o) => o.type === "payment");
+  if (!createOp && !claimOp && !payOp) {
+    throw new EscrowError("Transaction does not contain a Stellar escrow or payment operation", 402);
+  }
+
+  const amountVerifiedXlm = createOp?.amount || payOp?.amount || null;
+  if (minAmountXlm !== null && minAmountXlm !== undefined && amountVerifiedXlm !== null) {
+    const required = Number(formatXlmAmount(minAmountXlm));
+    if (Number(amountVerifiedXlm) + 1e-7 < required) {
+      throw new EscrowError(
+        `Insufficient escrow funding: on-chain amount ${amountVerifiedXlm} XLM is below x402 quote ${required.toFixed(7)} XLM`,
+        402
+      );
+    }
+  }
+
+  if (expectedDestination) {
+    const dest = assertPublicKey(expectedDestination, "expectedDestination");
+    const matchedDest =
+      (createOp && createOp.claimants.some((c) => c.destination === dest)) ||
+      (claimOp && claimOp.claimant === dest) ||
+      (payOp && payOp.to === dest);
+    if (!matchedDest) {
+      throw new EscrowError(`Stellar transaction ${txReport.txHash} does not credit or authorize ${dest}`, 402);
+    }
+  }
+
+  if (expectedTaskHash && txReport.verification && !txReport.verification.verified) {
+    throw new EscrowError(
+      `On-chain Memo.hash (${txReport.memoHashHex || "none"}) did not match expected x402 task commitment ${expectedTaskHash}`,
+      402
+    );
+  }
+
+  const attestationPayload = {
+    protocol: "x402-stellar-v1",
+    txHash: txReport.txHash,
+    ledger: txReport.ledger,
+    network: cfg.network,
+    memoHashHex: txReport.memoHashHex,
+    amountVerifiedXlm,
+    settlementMode: claimOp ? "CLAIM_SETTLED" : createOp ? "ESCROW_LOCKED" : "DIRECT_PAYMENT",
+  };
+  const attestationSha256 = await sha256Hex(attestationPayload);
+
+  return {
+    unlocked: true,
+    httpStatus: 200,
+    protocol: "x402-stellar-v1",
+    network: cfg.network,
+    txHash: txReport.txHash,
+    ledger: txReport.ledger,
+    createdAt: txReport.createdAt,
+    settlementMode: attestationPayload.settlementMode,
+    amountVerifiedXlm,
+    memoHashHex: txReport.memoHashHex,
+    orbitReceiptsAnchored: txReport.orbitReceiptsAnchored,
+    verification: txReport.verification,
+    attestationSha256,
+    stellarExpertTxUrl: txReport.stellarExpertTxUrl,
+    horizonTxUrl: txReport.horizonTxUrl,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* 10. Full Live Horizon Escrow Lifecycle Audit                               */
+/* -------------------------------------------------------------------------- */
+
+export async function auditEscrowLifecycle({
+  createTxHash = null,
+  settlementTxHash = null,
+  claimableBalanceId = null,
+  deliverablePayload = null,
+  expectedTaskHash = null,
+  config = DEFAULT_CONFIG,
+}) {
+  const cfg = resolveConfig(config);
+  if (!createTxHash && !settlementTxHash && !claimableBalanceId) {
+    throw new EscrowError(
+      "Provide at least one of createTxHash, settlementTxHash, or claimableBalanceId to audit an escrow lifecycle",
+      400
+    );
+  }
+
+  const [createTx, settlementTx, balanceState] = await Promise.all([
+    createTxHash
+      ? inspectAndVerifyTransaction(createTxHash, { expectedTaskHash, config: cfg })
+      : Promise.resolve(null),
+    settlementTxHash
+      ? inspectAndVerifyTransaction(settlementTxHash, { deliverablePayload, config: cfg })
+      : Promise.resolve(null),
+    claimableBalanceId
+      ? inspectClaimableBalance(claimableBalanceId, cfg)
+      : Promise.resolve(null),
+  ]);
+
+  const hasArbitration = Boolean(
+    settlementTx?.orbitReceiptsAnchored?.some((r) => r.kind === "arbitration_verdict")
+  );
+  const hasDeliverableReceipt = Boolean(
+    settlementTx?.orbitReceiptsAnchored?.some((r) => r.kind === "deliverable_receipt")
+  );
+  const isRefundMemo = Boolean(
+    settlementTx?.memoType === "text" && typeof settlementTx?.memo === "string" && settlementTx.memo.startsWith("orbit_rfnd:")
+  );
+  const createdBalances = (createTx?.operations || []).filter((o) => o.type === "create_claimable_balance");
+
+  let lifecycleState = "INSPECTED";
+  let stateMachinePath = ["CREATED"];
+  if (createTx?.successful) {
+    stateMachinePath.push("FUNDED");
+    lifecycleState = "FUNDED";
+  }
+  if (settlementTx?.successful) {
+    if (hasArbitration) {
+      stateMachinePath.push("DISPUTED", "ARBITRATED");
+      lifecycleState = "DISPUTED_AND_ARBITRATED";
+    } else if (hasDeliverableReceipt) {
+      stateMachinePath.push("MILESTONE_VERIFIED", "RELEASED");
+      lifecycleState = "RELEASED_WITH_RECEIPT";
+    } else if (isRefundMemo) {
+      stateMachinePath.push("EXPIRED", "REFUNDED");
+      lifecycleState = "EXPIRED_AND_REFUNDED";
+    } else {
+      stateMachinePath.push("SETTLED");
+      lifecycleState = "SETTLED";
+    }
+  } else if (balanceState?.status === "UNCLAIMED") {
+    lifecycleState = "ACTIVE_UNCLAIMED";
+  } else if (balanceState?.status === "CLAIMED_OR_NOT_FOUND") {
+    lifecycleState = "CONSUMED_ON_CHAIN";
+  }
+
+  const totalFeeStroops =
+    Number(createTx?.feeChargedStroops || 0) + Number(settlementTx?.feeChargedStroops || 0);
+  const ledgerDelta =
+    createTx && settlementTx ? Number(settlementTx.ledger) - Number(createTx.ledger) : null;
+  const elapsedSeconds =
+    createTx?.createdAt && settlementTx?.createdAt
+      ? Math.max(0, Math.round((Date.parse(settlementTx.createdAt) - Date.parse(createTx.createdAt)) / 1000))
+      : null;
+
+  return {
+    type: "escrow_lifecycle_audit",
+    network: cfg.network,
+    lifecycleState,
+    stateMachinePath,
+    milestoneCountInCreateTx: createdBalances.length || null,
+    totalEscrowedXlm: createdBalances.length
+      ? createdBalances.reduce((acc, op) => acc + Number(op.amount || 0), 0).toFixed(7)
+      : balanceState?.amountXlm || null,
+    fees: {
+      totalStroops: totalFeeStroops,
+      totalXlm: (totalFeeStroops / 1e7).toFixed(7),
+    },
+    timing: {
+      createLedger: createTx?.ledger ?? null,
+      settlementLedger: settlementTx?.ledger ?? null,
+      ledgerDelta,
+      elapsedSeconds,
+    },
+    cryptographicChecks: {
+      createTxConfirmed: createTx ? Boolean(createTx.successful) : null,
+      settlementTxConfirmed: settlementTx ? Boolean(settlementTx.successful) : null,
+      taskCommitmentHash: createTx?.memoHashHex ?? null,
+      settlementMemoHash: settlementTx?.memoHashHex ?? null,
+      receiptsAnchored: settlementTx?.orbitReceiptsAnchored ?? [],
+      deliverableVerified: settlementTx?.verification?.verified ?? null,
+      balanceStatus: balanceState?.status ?? null,
+    },
+    links: {
+      createStellarExpertUrl: createTx?.stellarExpertTxUrl ?? null,
+      settlementStellarExpertUrl: settlementTx?.stellarExpertTxUrl ?? null,
+      horizonBalanceUrl: balanceState?.horizonBalanceUrl ?? null,
+    },
   };
 }

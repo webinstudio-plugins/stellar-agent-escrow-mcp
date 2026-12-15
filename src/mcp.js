@@ -1,12 +1,14 @@
 /**
  * OrbitEscrow Streamable HTTP MCP Server (JSON-RPC 2.0)
- * Exposes 4 live Stellar Testnet verification & settlement tools for AI agents
- * (Claude Desktop, Cursor, autonomous agent frameworks).
+ * Exposes 6 live Stellar Testnet verification, x402 challenge & lifecycle audit tools
+ * for AI agents (Claude Desktop, Cursor, autonomous agent frameworks).
  */
 
 import {
   EscrowError,
+  auditEscrowLifecycle,
   buildSep7EscrowUri,
+  buildX402Challenge,
   inspectAccount,
   inspectAndVerifyTransaction,
   inspectClaimableBalance,
@@ -15,7 +17,7 @@ import {
 
 export const MCP_SERVER_INFO = Object.freeze({
   name: "orbit-escrow-stellar",
-  version: "1.0.0",
+  version: "2.0.0",
   vendor: "Webin Studio (webinstudio-plugins)",
   contact: "support@webinstudio.co.kr",
   protocolVersion: "2025-03-26",
@@ -112,6 +114,65 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "stellar_x402_challenge",
+    description:
+      "Generate a standards-compliant Stellar HTTP 402 (x402-stellar-v1) autonomous agent escrow quote challenge with canonical SHA-256 task commitment, SEP-0007 URI, and X-PAYMENT-REQUIRED header payload.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        destination: {
+          type: "string",
+          description: "Recipient Worker Agent Stellar Ed25519 public key (G...)",
+        },
+        amountXlm: {
+          type: "string",
+          description: "Escrow settlement quote in XLM (e.g., '25')",
+        },
+        taskSpecText: {
+          type: "string",
+          description: "Canonical task or research data specification string to anchor via SHA-256",
+        },
+        deadlineSeconds: {
+          type: "number",
+          description: "Optional escrow deadline window in seconds (default 3600)",
+        },
+      },
+      required: ["destination", "amountXlm"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "stellar_audit_escrow_lifecycle",
+    description:
+      "Perform a full live Stellar Horizon cross-transaction escrow lifecycle audit across lock transaction, settlement/refund/arbitration transaction, and Claimable Balance state — returning verified state-machine transitions, exact stroops fees, ledger latency, and cryptographic receipt matches.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        createTxHash: {
+          type: "string",
+          description: "Optional 64-character hex hash of the Claimable Balance creation transaction",
+        },
+        settlementTxHash: {
+          type: "string",
+          description: "Optional 64-character hex hash of the claim, expiry refund, or arbiter dispute transaction",
+        },
+        claimableBalanceId: {
+          type: "string",
+          description: "Optional 72-character hex Claimable Balance ID to inspect live ledger state",
+        },
+        deliverableText: {
+          type: "string",
+          description: "Optional deliverable payload string to SHA-256 verify against settlement Memo.hash and ManageData",
+        },
+        expectedTaskHash: {
+          type: "string",
+          description: "Optional 64-character hex SHA-256 task commitment hash to verify against the create transaction",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function jsonRpcOk(id, result) {
@@ -149,6 +210,25 @@ async function executeTool(name, args = {}, config = {}) {
         amountXlm: args.amountXlm,
         taskHashSha256: hash,
         message: args.message || "OrbitEscrow AI Agent Task Settlement",
+        config,
+      });
+    }
+    case "stellar_x402_challenge": {
+      return buildX402Challenge({
+        destination: args.destination,
+        amountXlm: args.amountXlm,
+        taskSpec: args.taskSpecText || "OrbitEscrow Autonomous Agent Research Deliverable",
+        deadlineSeconds: args.deadlineSeconds ?? 3600,
+        config,
+      });
+    }
+    case "stellar_audit_escrow_lifecycle": {
+      return auditEscrowLifecycle({
+        createTxHash: args.createTxHash || null,
+        settlementTxHash: args.settlementTxHash || null,
+        claimableBalanceId: args.claimableBalanceId || null,
+        deliverablePayload: args.deliverableText ?? null,
+        expectedTaskHash: args.expectedTaskHash || null,
         config,
       });
     }

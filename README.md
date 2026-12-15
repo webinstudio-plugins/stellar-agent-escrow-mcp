@@ -1,176 +1,183 @@
-# OrbitEscrow — Verifiable AI Agent Task Escrow & Instant Micro-Settlement Protocol on Stellar
+# OrbitEscrow — Zero-Custodian AI Agent Escrow, Multi-Milestone Settlement & x402 Protocol on Stellar Layer 1
 
 > **Built for Stellar Hacks: Full Orbit (DoraHacks)** by **Webin Studio** (`webinstudio-plugins` · `support@webinstudio.co.kr`)
 
-**OrbitEscrow** is a zero-custodian escrow and cryptographic deliverable-verification protocol for autonomous AI agents, powered natively by **Stellar Layer-1 programmable primitives** — **Claimable Balances with Time-Bound Predicates**, **SHA-256 `Memo.hash` task commitments**, atomic **`ManageData` deliverable receipts**, **Layer-1 Multi-Sig thresholds**, **SEP-0007 `web+stellar:` payment URIs**, and a **Streamable HTTP MCP (Model Context Protocol) JSON-RPC 2.0 server**.
+**OrbitEscrow** is a zero-custodian escrow, atomic multi-milestone settlement, on-chain dispute arbitration, and cryptographic deliverable-verification protocol for autonomous AI agents — built natively on **Stellar Layer 1** using **Claimable Balances with Dual Time-Bound Predicates**, **Single-Transaction Multi-Milestone Tranches**, **Atomic Arbiter Split/Clawback (`orbit_arb_*`)**, **SHA-256 `Memo.hash` Task Commitments**, **Atomic `ManageData` Deliverable Receipts (`orbit_rcpt_*`)**, **Stellar `x402` (`HTTP 402 Payment Required`) Agent Gating**, **Layer-1 2-of-2 Multi-Sig**, **SEP-0007 URIs**, and a **6-Tool Streamable HTTP MCP Server (`POST /mcp`)**.
 
-- **Live Deployed Edge App**: [`https://orbit-escrow-stellar.thenthenthen.workers.dev`](https://orbit-escrow-stellar.thenthenthen.workers.dev)
-- **Live Streamable HTTP MCP Endpoint**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp`
+- **Live Deployed Orbital Cockpit**: [`https://orbit-escrow-stellar.thenthenthen.workers.dev`](https://orbit-escrow-stellar.thenthenthen.workers.dev)
+- **Live Streamable HTTP MCP Endpoint (6 Tools)**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp`
+- **Live x402 HTTP 402 Challenge Gate**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/api/x402/challenge`
 - **1080p Demo Walkthrough Video (68s, H.264 MP4)**: [`docs/orbit_escrow_demo_1080p.mp4`](./docs/orbit_escrow_demo_1080p.mp4)
 
 ---
 
-## Live Deployed Screenshots
+## Live Deployed Cockpit Screenshots (`1440×900` Production Captures)
 
-### 1. Live Edge Workbench, Horizon Telemetry & Verified Testnet Proof Ribbon
-![OrbitEscrow Live Workbench & Stellar Testnet Telemetry](./docs/screenshots/01_orbit_escrow_hero.png)
+### 1. Live Orbital Cockpit, Real-Time State Machine & Horizon Testnet Telemetry
+![OrbitEscrow Live Orbital State Machine & Stellar Testnet Cockpit](./docs/screenshots/01_orbit_escrow_hero.png)
 
-### 2. Live Stellar Horizon Testnet Inspector — Verified Claim + Atomic `ManageData` Receipt (Ledger `#6222024`)
-![OrbitEscrow Live Stellar Testnet Ledger #6222024 Proof & SHA-256 Verification](./docs/screenshots/02_orbit_escrow_proof_tx.png)
+### 2. Three 1-Click Live Stellar Testnet Scenarios & Execution Telemetry Feed
+![OrbitEscrow Live Testnet Scenarios — Multi-Milestone, x402 & Arbiter Split](./docs/screenshots/04_orbit_escrow_scenarios.png)
 
-### 3. Live Streamable HTTP MCP JSON-RPC 2.0 Tester (`POST /mcp`)
+### 3. Live Verified Testnet Proof Ledger (`10 / 10` Horizon-Confirmed Transactions, Ledgers `#6,255,932` – `#6,255,943`)
+![OrbitEscrow Live Verified Stellar Testnet Proof Ledger](./docs/screenshots/02_orbit_escrow_proof_tx.png)
+
+### 4. Live Streamable HTTP MCP JSON-RPC 2.0 Console (`POST /mcp`, 6 Tools + 1-Click Claude/Cursor Config)
 ![OrbitEscrow Live Streamable HTTP MCP JSON-RPC 2.0 Verification](./docs/screenshots/03_orbit_escrow_mcp_architecture.png)
 
 ---
 
-## Why OrbitEscrow on Stellar?
+## Why OrbitEscrow on Stellar Layer 1?
 
-When an autonomous AI orchestrator hires a specialized AI worker agent (e.g., supply-chain security audit, code review, research dossier) over the open web:
+When an autonomous AI orchestrator hires a specialized external AI worker agent (code security audit, research data synthesis, smart-contract review) over the open web:
 
-- **Upfront payment** exposes the Client Agent to non-delivery or garbage output.
+- **Upfront payment** exposes the Client Agent to non-delivery or low-quality output.
 - **Post-delivery invoicing** exposes the Worker Agent to non-payment.
-- **Custodial escrow APIs** re-introduce counterparty risk, KYC friction, and 2–5% settlement fees that break sub-dollar AI micro-tasks.
+- **Custodial escrow APIs** re-introduce counterparty risk, KYC friction, and 2–5% settlement fees that destroy `$0.50–$25` AI micro-task economics.
 
-**Stellar Layer 1 solves this natively without custodian risk or smart-contract reentrancy bugs:**
+**Stellar Layer 1 solves every layer natively — zero custodial wallet, zero custom reentrancy attack surface, `~5s` deterministic SCP finality, and `0.00001 XLM` base operation fee:**
 
-| Requirement | Stellar Layer-1 Native Primitive in OrbitEscrow |
+| Agentic Commerce Requirement | Native Stellar Layer-1 Primitive in OrbitEscrow |
 | :--- | :--- |
-| **Escrow Custody** | `Operation.createClaimableBalance` locks funds directly in Stellar ledger state — zero custodial wallet |
-| **Trustless Expiry Refund** | Dual time-bound `Claimant` predicates: Worker claims `absBefore(deadline)`; Client automatically reclaims `not(absBefore(deadline))` if unfulfilled |
-| **Immutable Task Binding** | `Memo.hash(sha256(canonicalTaskSpec))` anchors the exact 32-byte task commitment on-chain at escrow creation |
-| **Atomic Delivery Receipt** | Single atomic tx pairs `claimClaimableBalance` + `manageData("orbit_rcpt_<id>", deliverableSha256)` + `Memo.hash(deliverableSha256)` |
-| **Agent Treasury Safety** | Native `Operation.setOptions` 2-of-2 multi-sig thresholds (Agent key + Human co-signer) |
-| **Wallet Interoperability** | Standards-compliant **SEP-0007** `web+stellar:pay` & `web+stellar:tx` URIs with `MEMO_HASH` |
-| **AI Agent Tooling** | **Streamable HTTP MCP (`POST /mcp`)** exposing 4 live Horizon inspection & cryptographic verification tools |
-| **Micro-Settlement Economics** | `~5s` deterministic SCP finality and `0.00001 XLM` base operation fee |
+| **Zero-Custodian Escrow** | `Operation.createClaimableBalance` locks XLM directly in Stellar ledger state |
+| **Atomic Multi-Milestone Tranches** | Single Stellar L1 tx bundles N staggered `createClaimableBalance` ops (`10 + 15 XLM`) with deterministic `getClaimableBalanceId(i)` and one shared `Memo.hash` |
+| **Trustless Expiry Clawback** | Dual time-bound `Claimant` predicates: Worker claims `absBefore(deadline)`; Client automatically reclaims `not(absBefore(deadline))` with zero Worker signature |
+| **On-Chain Dispute Arbitration** | Single atomic Arbiter tx executes `claimClaimableBalance` + proportional `payment` split (e.g. `40%` Worker / `60%` Client refund) + `manageData("orbit_arb_<id>", verdictSha256)` + `Memo.hash` |
+| **Immutable Deliverable Receipts** | Atomic settlement pairs `claimClaimableBalance` + `manageData("orbit_rcpt_<id>", deliverableSha256)` + `Memo.hash(deliverableSha256)` |
+| **Autonomous `x402` Payment Gate** | Authentic `HTTP 402 Payment Required` (`WWW-Authenticate: x402-stellar` + `X-PAYMENT-REQUIRED`) unlocked via live Horizon verification of `X-STELLAR-ESCROW-TX` |
+| **Institutional Agent Safety** | Native `Operation.setOptions` 2-of-2 multi-sig thresholds (Agent key + Human co-signer) |
+| **Wallet & Agent Interoperability** | Standards-compliant **SEP-0007** (`web+stellar:pay` / `web+stellar:tx`) + **6-Tool Streamable HTTP MCP (`POST /mcp`)** |
 
 ---
 
-## Architecture
+## Protocol Flow Architecture
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Client as Client AI Agent
     participant Worker as Worker AI Agent
-    participant API as OrbitEscrow Worker / CLI
+    participant Arbiter as Arbiter AI Agent
+    participant API as OrbitEscrow Worker / MCP
     participant Stellar as Stellar Testnet (Horizon L1)
-    participant MCP as Claude / Cursor (MCP Client)
 
-    Client->>API: POST /api/testnet/faucet (Friendbot)
-    API->>Stellar: Fund Client & Worker (10,000 XLM each)
+    Client->>API: POST /api/x402/settle (no proof)
+    API-->>Client: HTTP 402 Payment Required (X-PAYMENT-REQUIRED + SEP-0007 + Task SHA-256)
 
-    Client->>API: POST /api/escrow/create (25 XLM, taskSpec, deadline)
-    API->>Stellar: createClaimableBalance + Memo.hash(SHA256(taskSpec))
-    Note over Stellar: Predicate 1 (Worker): absBefore(deadline)<br/>Predicate 2 (Client): NOT absBefore(deadline)
-    Stellar-->>Client: txHash + 72-char ClaimableBalanceId + SEP-0007 URI
+    Client->>API: POST /api/escrow/milestones (10 + 15 XLM, Arbiter, Task Spec)
+    API->>Stellar: Single Atomic Tx: 2x createClaimableBalance + Memo.hash(Task SHA-256)
+    Stellar-->>Client: txHash + deterministic Balance IDs (M1 & M2)
 
-    alt Worker Delivers Before Deadline (Happy Path)
+    Client->>API: POST /api/x402/settle (Header: X-STELLAR-ESCROW-TX)
+    API->>Stellar: Verify Lock Tx live on Horizon
+    Stellar-->>API: Confirmed Successful Tx + Memo.hash Match
+    API-->>Client: HTTP 200 OK + SHA-256 Attestation
+
+    alt Happy Milestone Delivery
         Worker->>API: POST /api/escrow/claim (balanceId, deliverablePayload)
         API->>Stellar: Atomic Tx: claimClaimableBalance + manageData(orbit_rcpt_*, sha256) + Memo.hash
-        Stellar-->>Worker: +25 XLM settled + Permanent on-chain SHA-256 receipt
-    else Worker Misses Deadline (Trustless Refund Path)
+        Stellar-->>Worker: XLM settled + Permanent on-chain SHA-256 receipt
+    else Dispute Split / Clawback
+        Arbiter->>API: POST /api/escrow/arbitrate (workerSharePct: 40, verdictReason)
+        API->>Stellar: Atomic Tx: claim + 40% Worker Payment + 60% Client Refund + manageData(orbit_arb_*, verdictSha256)
+        Stellar-->>Arbiter: Atomic split & immutable verdict confirmed
+    else Deadline Expired (Unfulfilled)
         Client->>API: POST /api/escrow/reclaim (balanceId)
-        API->>Stellar: claimClaimableBalance (after deadlineEpoch)
-        Stellar-->>Client: 100% XLM reclaimed — zero Worker signature needed
+        API->>Stellar: claimClaimableBalance (after absBefore deadline)
+        Stellar-->>Client: 100% XLM clawed back — zero Worker signature needed
     end
-
-    MCP->>API: POST /mcp (stellar_verify_receipt_tx)
-    API->>Stellar: Query Horizon tx + ops + ManageData
-    Stellar-->>MCP: Cryptographic Verification: Memo.hash + ManageData MATCHED
 ```
 
 ---
 
-## Live Verified Stellar Testnet Proofs (100% Real On-Chain Transactions)
+## Live Verified Stellar Testnet Proofs (10 Real On-Chain Transactions, `2026-12-15`)
 
-All transactions below were executed live on **Stellar Testnet (`Test SDF Network ; September 2015`)** via `node tests/verify_all.mjs --live` and recorded in [`LIVE_TESTNET_PROOF.json`](./LIVE_TESTNET_PROOF.json) (**public keys & tx hashes only — zero secret keys stored**):
+All 10 protocol transactions below were executed live on **Stellar Testnet (`Test SDF Network ; September 2015`)** via `npm run test:live` and recorded in [`LIVE_TESTNET_PROOF.json`](./LIVE_TESTNET_PROOF.json) (**public keys & tx hashes ONLY — zero secret keys stored**). Every hash returns `HTTP 200` + `successful: true` directly on `horizon-testnet.stellar.org`.
 
-### Testnet Agent Accounts
-- **Client Agent (Hiring AI)**: [`GBL5UX3V7V5TNZRHOQULGDM6OHFHKHU6ONFOMNXFULKDFOAEIEKB76TU`](https://stellar.expert/explorer/testnet/account/GBL5UX3V7V5TNZRHOQULGDM6OHFHKHU6ONFOMNXFULKDFOAEIEKB76TU)
-- **Worker Agent (Fulfillment AI)**: [`GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7`](https://stellar.expert/explorer/testnet/account/GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7)
+### Live Testnet Agent Accounts
+- **Client Agent (Hiring AI)**: [`GBNXAPCXTMIEJP65HS5RUE4L47H3DJLT7XBNSMVBPYF2E7TOKBK22KIW`](https://stellar.expert/explorer/testnet/account/GBNXAPCXTMIEJP65HS5RUE4L47H3DJLT7XBNSMVBPYF2E7TOKBK22KIW)
+- **Worker Agent (Fulfillment AI)**: [`GDPTQNRH5PYQWFV4C5S2JLT2ECYLPYRQ3TFO4UU5TVVWHACYZXOB472F`](https://stellar.expert/explorer/testnet/account/GDPTQNRH5PYQWFV4C5S2JLT2ECYLPYRQ3TFO4UU5TVVWHACYZXOB472F)
+- **Arbiter Agent (Dispute Resolver)**: [`GD2J3CHKRSPAWISJ655NNJEVRVMGXKL7U5F5QX3NH27E3PRGLRNURADX`](https://stellar.expert/explorer/testnet/account/GD2J3CHKRSPAWISJ655NNJEVRVMGXKL7U5F5QX3NH27E3PRGLRNURADX)
 
-### On-Chain Transaction Ledger Proofs
+### On-Chain Transaction Ledger Proofs (`#6,255,932` – `#6,255,943`)
 
-| Flow | Action | Ledger | Live Stellar Expert Proof |
-| :--- | :--- | :---: | :--- |
-| **Provisioning** | Client Friendbot Funding (10,000 XLM) | — | [`6fe364587fea…220e6`](https://stellar.expert/explorer/testnet/tx/6fe364587feab76dcfd4f0485a5c04811ce33571313118cc2f2dfac14eb220e6) |
-| **Provisioning** | Worker Friendbot Funding (10,000 XLM) | — | [`199ae1d8d2f6…97f7e`](https://stellar.expert/explorer/testnet/tx/199ae1d8d2f67c2976132593a955f9029dd231cce280768ea14efeba3c797f7e) |
-| **Flow A (Happy Path)** | Lock **25 XLM** Claimable Balance + SHA-256 `Memo.hash` | `#6222023` | [`2ade9b4162f2…0836a`](https://stellar.expert/explorer/testnet/tx/2ade9b4162f2d3202f4dc6d3777ecdb247e81d00378c383c07deebd32c50836a) |
-| **Flow A (Happy Path)** | Atomic **Claim 25 XLM** + `manageData(orbit_rcpt_a166d98e8f61)` + `Memo.hash` | `#6222024` | [`89ddf609d09e…af1ef`](https://stellar.expert/explorer/testnet/tx/89ddf609d09e698c77e69b5efb16de538cc9ef62d5fa1e4ad72a789840caf1ef) |
-| **Flow B (Expiry Refund)** | Lock **10 XLM** Short-TTL Escrow (12s deadline) | `#6222025` | [`086c61000a7b…d048a`](https://stellar.expert/explorer/testnet/tx/086c61000a7b82223f59f94e487724012a8921eb34281839273de0b0c21d048a) |
-| **Flow B (Expiry Refund)** | Trustless **Client Reclaim 10 XLM** after expiry (premature reclaim rejected HTTP 409) | `#6222028` | [`4fc05e5f9b97…b9e6e`](https://stellar.expert/explorer/testnet/tx/4fc05e5f9b97c94e064379cc278500a22b520bb6c434c81f9aff4d7baffb9e6e) |
-| **Flow C (Governance)** | Native Layer-1 **2-of-2 Multi-Sig** (`setOptions` Agent + Human Co-Signer) | `#6222029` | [`9b4c983c6cea…ed998`](https://stellar.expert/explorer/testnet/tx/9b4c983c6cea2177ebace0f908e67960e4f68c8c1d89174609512b45b5aed998) |
-
-- **Happy Path Claimable Balance ID**: `000000007d06b3c37777b7f5afec6888fd6ec31618ce7afead10342fdb1ba166d98e8f61`
-- **Task Spec SHA-256 (`Memo.hash`)**: `5b16fcc27f8c8194af003cfcdb40133e2f4ae0ce53ccdcafb8286379e7cc7532`
-- **Deliverable SHA-256 (`ManageData` + `Memo.hash`)**: `0f341d196524f1afe8a01eb96f894a530b5150d564a4681fb19c2b342f9388f7`
-- **Worker Settled Live Balance**: `10024.9999800 XLM` (exact `+25 XLM` net of `0.00002 XLM` L1 fee)
+| Track | On-Chain Action | Amount | Ledger | Live Stellar Expert Proof |
+| :--- | :--- | :---: | :---: | :--- |
+| **Flow A · Happy + x402** | Lock Claimable Balance + SHA-256 `Memo.hash` (verified via x402 `402 -> 200`) | `25 XLM` | `#6255932` | [`1648c9c913d2…3e57f9`](https://stellar.expert/explorer/testnet/tx/1648c9c913d24d122496dc08a20d2c302374208f69cdcf5d747e17b5043e57f9) |
+| **Flow A · Happy + x402** | Atomic Claim + `manageData(orbit_rcpt_7cb3635d17c2)` + `Memo.hash` (`5s` finality, `300 stroops` total lifecycle fee) | `25 XLM` | `#6255933` | [`31a4ce2d0382…11dd8d`](https://stellar.expert/explorer/testnet/tx/31a4ce2d03820184dc086e9938f0962329bc348de97d2b9cee247230fc11dd8d) |
+| **Flow B · Multi-Milestone** | **Single Atomic L1 Tx** locking 2 staggered Claimable Balance tranches | `10 + 15 XLM` | `#6255934` | [`58ff4f851b7e…2bc6dd`](https://stellar.expert/explorer/testnet/tx/58ff4f851b7e9a22c80824e7792bd932f9218caebb897b2f0401c7b2d32bc6dd) |
+| **Flow B · Multi-Milestone** | Milestone 1 Claim + `manageData(orbit_rcpt_d6a2b0dc34bd)` | `10 XLM` | `#6255935` | [`fe0b2adeebe1…b489da`](https://stellar.expert/explorer/testnet/tx/fe0b2adeebe1e70ede4823448ebaf19d00ca27826722942be2080f277cb489da) |
+| **Flow B · Multi-Milestone** | Milestone 2 Claim + `manageData(orbit_rcpt_ad4ce7048e21)` | `15 XLM` | `#6255936` | [`4923452dd815…53fca5`](https://stellar.expert/explorer/testnet/tx/4923452dd815e1b76f36c106a52fd8b2d1f306ee85d717a6edb254616353fca5) |
+| **Flow C · Arbiter Dispute** | Lock Arbiter-Guarded Claimable Balance (`Client + Worker + Arbiter` claimants) | `12 XLM` | `#6255937` | [`0aebc7e6a4a3…4d6bfb`](https://stellar.expert/explorer/testnet/tx/0aebc7e6a4a3d7699ca83bf11a477e07fd2170069b41fadbfdcd47fada4d6bfb) |
+| **Flow C · Arbiter Dispute** | Atomic **40% Worker / 60% Client Split** + `manageData(orbit_arb_c64dc045bae7)` SHA-256 Verdict | `4.8 / 7.2 XLM` | `#6255938` | [`00f1a47d8da7…48fe00`](https://stellar.expert/explorer/testnet/tx/00f1a47d8da77339bc8116b60121f8857814d13e176bcca8ec873abe2648fe00) |
+| **Flow D · Expiry Refund** | Lock Short-TTL Escrow (`12s` deadline; premature Client reclaim rejected `HTTP 409`) | `10 XLM` | `#6255939` | [`7925de62355d…dcc123`](https://stellar.expert/explorer/testnet/tx/7925de62355d9d1f737b91ccdbc7d0310a80594b4134f6c849260971eddcc123) |
+| **Flow D · Expiry Refund** | Trustless **Client Expiry Reclaim** after deadline — zero Worker signature required | `10 XLM` | `#6255942` | [`dabd85cfa626…8ff9b3`](https://stellar.expert/explorer/testnet/tx/dabd85cfa6263e630d610943603f41fdb043078cc6741987443745e3898ff9b3) |
+| **Flow E · L1 Multi-Sig** | Native Layer-1 **2-of-2 Multi-Sig** (`setOptions` Agent + Human Co-Signer `med=2, high=2`) | `Governance` | `#6255943` | [`78c02dcf478d…4e8b65`](https://stellar.expert/explorer/testnet/tx/78c02dcf478d2a17fca6f11ac6c0512f3c9a00fd070ea61e8ea05c1e6d4e8b65) |
 
 ---
 
-## Quick Start & Judge Walkthrough
+## 60-Second Judge Walkthrough
 
-### Prerequisites
-- **Node.js `>= 20`** (`npm install` — zero Rust/Soroban toolchain needed, zero paid API keys, `$0` cost using official Stellar Testnet Friendbot)
+1. **Open the Live Cockpit**: Visit [`https://orbit-escrow-stellar.thenthenthen.workers.dev`](https://orbit-escrow-stellar.thenthenthen.workers.dev). Observe the live Horizon Testnet Ledger ticker, `0.00001 XLM` fee telemetry, and animated **Orbital State Machine**.
+2. **Run or Replay Any Live Scenario (`01 // Live Testnet Scenarios`)**:
+   - Click **`Run Live on Testnet`** on **Autonomous AI Code Audit Milestone Escrow**, **Multi-Agent Research Data Settlement (x402 + SEP-0007)**, or **Dispute Arbitration & Trustless Clawback** to execute real Ed25519-signed Stellar Testnet transactions live — or click **`Replay Verified Proof`** for instant live Horizon-audited telemetry.
+3. **Verify All 10 On-Chain Proofs (`02 // Verified Testnet Proof Ledger`)**: Click **`Verify All Live on Horizon`** to live-query `horizon-testnet.stellar.org` for all 10 protocol transactions and click any `Stellar Expert ↗` link.
+4. **Inspect & Call MCP Live (`04 // Inspector` & `05 // Streamable HTTP MCP Console`)**: Verify cryptographic `Memo.hash` + `ManageData` receipts, run any of the **6 MCP JSON-RPC 2.0 tools** live, and copy the ready-to-paste **Claude Desktop / Cursor** MCP config in 1 click.
 
-### 1. Install & Run Locally
+---
+
+## Local Quick Start & CLI
+
 ```bash
+# Install dependencies (Node.js >= 20, zero API keys or paid RPC required)
 npm install
-npm run dev:node
-# Open http://127.0.0.1:8787 in your browser
-```
-*(Or run via Cloudflare Workers local runtime: `npm run dev`)*
 
-### 2. 1-Click Live Testnet Walkthrough in the Web UI
-1. Open the dark institutional workbench at `http://127.0.0.1:8787` (or the deployed Cloudflare Worker URL).
-2. Click **`1. Provision Client & Worker Agents (Friendbot)`** — provisions and funds two live Testnet accounts with 10,000 XLM each via `friendbot.stellar.org`.
-3. Click **`2. Lock 25 XLM Escrow On-Chain`** — submits a real `createClaimableBalance` transaction with SHA-256 `Memo.hash`, dual time-bound predicates, and a standards-compliant **SEP-0007** URI.
-4. Click **`3. Deliver Result & Claim On-Chain`** — atomically claims the balance and anchors the SHA-256 deliverable receipt in `ManageData` (`orbit_rcpt_*`), then click **`Verify Cryptographically via MCP Tool`** to prove the on-chain receipt matches via `POST /mcp`!
-5. Scroll to **Live Stellar Horizon Testnet Inspector** or **MCP JSON-RPC 2.0 Tester** to query any Testnet account, balance ID, or transaction directly.
-
-### 3. Run Automated Live Testnet End-to-End Verification
-```bash
-# Fast offline unit + Worker HTTP + MCP contract tests
+# Fast unit + HTTP + x402 + 6-tool MCP contract verification (<2s)
 npm test
 
-# Full LIVE Stellar Testnet E2E (Happy Path + Expiry Refund + Multi-Sig + Proof export)
+# Full LIVE Stellar Testnet E2E (executes all 5 flows & updates LIVE_TESTNET_PROOF.json)
 npm run test:live
+
+# Start local Node.js workbench on http://127.0.0.1:8787
+npm run dev:node
 
 # Verify Cloudflare Workers bundle compatibility
 npm run deploy:dry
 ```
 
-### 4. CLI Usage
+### Terminal CLI Examples
 ```bash
 node src/cli.js status
-node src/cli.js faucet client-agent
-node src/cli.js inspect-tx 89ddf609d09e698c77e69b5efb16de538cc9ef62d5fa1e4ad72a789840caf1ef
-node src/cli.js inspect-account GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7
-node src/cli.js sep7 GCWUFUD25DUJ7KYJHJWKRSPUMVLO3B7KC7ZSFHG7VVPDFSF5RORVHHH7 25 "Audit Task Spec"
+node src/cli.js inspect-tx 31a4ce2d03820184dc086e9938f0962329bc348de97d2b9cee247230fc11dd8d
+node src/cli.js audit 1648c9c913d24d122496dc08a20d2c302374208f69cdcf5d747e17b5043e57f9 31a4ce2d03820184dc086e9938f0962329bc348de97d2b9cee247230fc11dd8d
+node src/cli.js x402 GDPTQNRH5PYQWFV4C5S2JLT2ECYLPYRQ3TFO4UU5TVVWHACYZXOB472F 25 "DeFi Risk Telemetry Dataset"
 ```
 
 ---
 
-## REST API & Streamable HTTP MCP Reference
+## REST API & Streamable HTTP MCP (`POST /mcp`) Reference
 
 ### REST Endpoints
 | Method & Route | Description |
 | :--- | :--- |
-| `GET /` | Dark institutional interactive Stellar Testnet workbench |
-| `GET /api/health` | Service metadata, endpoints, and MCP capabilities |
+| `GET /` | Live Stellar Agent Escrow Cockpit (Orbital State Machine, Scenarios, Proof Ledger, Workbench, Inspector, MCP Console) |
+| `GET /api/health` | Service metadata, all REST routes, and 6 MCP tool names |
 | `GET /api/network` | Live Stellar Horizon Testnet ledger height, close timestamp, and base fee |
-| `GET /api/proof` | Returns the latest verified public-only Testnet proof preset |
+| `GET /api/proof` | Returns the latest verified public-only Testnet proof tracks |
 | `POST /api/testnet/faucet` | Generates fresh Ed25519 keypair & funds live via `friendbot.stellar.org` |
-| `POST /api/escrow/create` | Submits `createClaimableBalance` + `Memo.hash` + dual time-bound predicates |
-| `POST /api/escrow/claim` | Submits atomic `claimClaimableBalance` + `manageData` (`orbit_rcpt_*`) + `Memo.hash` |
+| `POST /api/escrow/create` | Locks a time-bound `Claimable Balance` + `Memo.hash` + optional Arbiter claimant |
+| `POST /api/escrow/milestones` | Bundles 2–5 staggered `Claimable Balance` milestone tranches in **one atomic Stellar L1 tx** |
+| `POST /api/escrow/claim` | Atomic `claimClaimableBalance` + `manageData(orbit_rcpt_*)` + `Memo.hash` |
 | `POST /api/escrow/reclaim` | Trustless Client expiry reclaim after ledger close passes deadline |
-| `POST /api/multisig/configure` | Configures native Layer-1 2-of-2 multi-sig via `Operation.setOptions` |
-| `GET /api/inspect` | Live Horizon inspector: `?account=G...`, `?tx=<64-hex>[&deliverable=...]`, or `?balanceId=<72-hex>` |
+| `POST /api/escrow/arbitrate` | Atomic Arbiter dispute claim + proportional Worker/Client split + `manageData(orbit_arb_*)` verdict |
+| `GET /api/x402/challenge` | Issues authentic `HTTP 402 Payment Required` (`WWW-Authenticate: x402-stellar`, `X-PAYMENT-REQUIRED`, SEP-0007 URI) |
+| `POST /api/x402/settle` | Returns `HTTP 402` without proof; verifies `X-STELLAR-ESCROW-TX` live on Horizon to return `HTTP 200` attestation |
+| `GET /api/audit` | Full live Horizon cross-tx escrow lifecycle audit (`?createTx=...&settlementTx=...&balanceId=...`) |
+| `POST /api/multisig/configure` | Configures native Layer-1 2-of-2 multi-sig thresholds via `Operation.setOptions` |
+| `GET /api/inspect` | Live Horizon inspector (`?account=G...`, `?tx=<64-hex>[&deliverable=...]`, or `?balanceId=<72-hex>`) |
 | `GET /api/sep7` | Generates SEP-0007 `web+stellar:pay` URI bound to `MEMO_HASH` |
 
-### Streamable HTTP MCP Endpoint (`POST /mcp` & `GET /mcp`)
-Connect Claude Desktop, Cursor, or any MCP-compatible AI agent:
+### Streamable HTTP MCP Server (`POST /mcp` & `GET /mcp`)
 ```json
 {
   "mcpServers": {
@@ -183,40 +190,19 @@ Connect Claude Desktop, Cursor, or any MCP-compatible AI agent:
 
 | MCP Tool Name | Description |
 | :--- | :--- |
-| `stellar_inspect_account` | Live Horizon account XLM balance, active Claimable Balances, multi-sig thresholds, and decoded `orbit_rcpt_*` receipts |
-| `stellar_inspect_escrow_balance` | Live Claimable Balance status (`UNCLAIMED` vs `CLAIMED_OR_NOT_FOUND`), sponsor, amount, and decoded expiry predicates |
-| `stellar_verify_receipt_tx` | Inspects any Testnet tx hash & cryptographically verifies `deliverableText` against on-chain `Memo.hash` and `ManageData` |
+| `stellar_inspect_account` | Live Horizon balance, active Claimable Balances, multi-sig signers/thresholds, `orbit_rcpt_*` & `orbit_arb_*` entries |
+| `stellar_inspect_escrow_balance` | Live Claimable Balance status (`UNCLAIMED` vs `CLAIMED_OR_NOT_FOUND`), amount, sponsor, and decoded time predicates |
+| `stellar_verify_receipt_tx` | Cryptographically verifies `deliverableText` or `expectedTaskHash` against live on-chain `Memo.hash` and `ManageData` |
 | `stellar_build_sep7_escrow_uri` | Builds standards-compliant SEP-0007 `web+stellar:pay` URI with `MEMO_HASH` |
+| `stellar_x402_challenge` | Generates a `x402-stellar-v1` HTTP 402 agent escrow challenge payload + `X-PAYMENT-REQUIRED` header + SEP-0007 URI |
+| `stellar_audit_escrow_lifecycle` | Cross-verifies Lock + Settlement/Arbitration/Refund txs on Horizon, returning state machine trace, stroops fees & ledger latency |
 
 ---
 
-## Project Structure
-
-```text
-├── src/
-│   ├── stellar_escrow.js      # Core @stellar/stellar-sdk + pure Web Fetch Layer-1 escrow engine
-│   ├── mcp.js                 # Streamable HTTP MCP JSON-RPC 2.0 server (4 live Stellar tools)
-│   ├── index.js               # Cloudflare Worker fetch() router + REST API + MCP handler
-│   ├── ui.js                  # Self-contained Dark Institutional Web UI
-│   ├── live_proof_preset.js   # Public-only verified Testnet tx links rendered in the UI
-│   ├── server.js              # Zero-dependency local Node.js HTTP server adapter
-│   └── cli.js                 # Terminal CLI for direct Stellar Testnet operations
-├── docs/
-│   ├── screenshots/               # Live 1280x800 PNG captures from deployed Cloudflare Worker
-│   └── orbit_escrow_demo_1080p.mp4 # 68s 1080p H.264 walkthrough demo video
-├── tests/
-│   └── verify_all.mjs         # Unit, Worker HTTP, MCP contract & LIVE Stellar Testnet E2E suite
-├── LIVE_TESTNET_PROOF.json    # Real verified Stellar Testnet tx hashes & proofs (zero secrets)
-├── DORAHACKS_SUBMISSION.md    # DoraHacks judge submission guide & pitch dossier
-├── wrangler.toml              # Cloudflare Workers config (nodejs_compat verified via --dry-run)
-├── package.json
-└── .env.example
-```
-
 ## Security & Custody Guarantees
-- **Zero hardcoded private keys or secrets** anywhere in source code, `LIVE_TESTNET_PROOF.json`, or documentation.
-- **Zero server-side key storage**: Testnet walkthrough keys exist exclusively in caller/browser session memory and are never persisted.
-- **Ledger-synced timebounds**: Deadlines and transaction `timebounds` synchronize directly against live Stellar Horizon ledger close timestamps, eliminating local host clock skew.
+- **Zero hardcoded private keys or secrets** anywhere in source code, `LIVE_TESTNET_PROOF.json`, or documentation (enforced by automated regex leak assertions in `tests/verify_all.mjs`).
+- **Zero server-side key storage**: Ephemeral Testnet session keys exist exclusively in caller/browser memory and are never persisted.
+- **Ledger-synced timebounds**: Deadlines and tx `timebounds` synchronize directly against live Horizon ledger close timestamps.
 
 ---
 

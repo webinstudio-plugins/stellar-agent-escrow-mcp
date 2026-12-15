@@ -8,9 +8,13 @@ import { LIVE_PROOF_PRESET } from "./live_proof_preset.js";
 import { MCP_SERVER_INFO, MCP_TOOLS, handleMcpJsonRpc } from "./mcp.js";
 import {
   EscrowError,
+  arbitrateDisputedEscrow,
+  auditEscrowLifecycle,
   buildSep7EscrowUri,
+  buildX402Challenge,
   claimTaskEscrow,
   configureMultisigThresholds,
+  createMilestoneEscrow,
   createTaskEscrow,
   getHorizonLedgerInfo,
   inspectAccount,
@@ -20,13 +24,15 @@ import {
   reclaimExpiredEscrow,
   resolveConfig,
   sha256Hex,
+  verifyX402Settlement,
 } from "./stellar_escrow.js";
 import { renderDashboardHtml } from "./ui.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id, X-STELLAR-ESCROW-TX, X-PAYMENT-PROOF",
+  "Access-Control-Expose-Headers": "WWW-Authenticate, X-PAYMENT-REQUIRED, X-STELLAR-TASK-SHA256",
 };
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -96,9 +102,14 @@ export default {
             network: `${baseUrl}/api/network`,
             faucet: `${baseUrl}/api/testnet/faucet`,
             escrowCreate: `${baseUrl}/api/escrow/create`,
+            escrowMilestones: `${baseUrl}/api/escrow/milestones`,
             escrowClaim: `${baseUrl}/api/escrow/claim`,
             escrowReclaim: `${baseUrl}/api/escrow/reclaim`,
+            escrowArbitrate: `${baseUrl}/api/escrow/arbitrate`,
             multisigConfigure: `${baseUrl}/api/multisig/configure`,
+            x402Challenge: `${baseUrl}/api/x402/challenge`,
+            x402Settle: `${baseUrl}/api/x402/settle`,
+            audit: `${baseUrl}/api/audit`,
             inspect: `${baseUrl}/api/inspect`,
             sep7: `${baseUrl}/api/sep7`,
             mcp: `${baseUrl}/mcp`,
@@ -148,6 +159,20 @@ export default {
         return jsonResponse({ ok: true, ...result }, 201);
       }
 
+      // 6b. Create Atomic Multi-Milestone Escrow (Single L1 Tx with N staggered Claimable Balances)
+      if (request.method === "POST" && path === "/api/escrow/milestones") {
+        const body = await readJsonBody(request);
+        const result = await createMilestoneEscrow({
+          clientSecret: body.clientSecret,
+          workerPublicKey: body.workerPublicKey,
+          milestones: body.milestones,
+          taskSpec: body.taskSpec,
+          arbiterPublicKey: body.arbiterPublicKey || null,
+          config,
+        });
+        return jsonResponse({ ok: true, ...result }, 201);
+      }
+
       // 7. Verify Deliverable & Claim On-Chain (Atomic Claim + ManageData SHA-256 Receipt + Memo.hash)
       if (request.method === "POST" && path === "/api/escrow/claim") {
         const body = await readJsonBody(request);
@@ -167,6 +192,99 @@ export default {
         const result = await reclaimExpiredEscrow({
           clientSecret: body.clientSecret,
           claimableBalanceId: body.claimableBalanceId,
+          config,
+        });
+        return jsonResponse({ ok: true, ...result });
+      }
+
+      // 8b. On-Chain Arbiter Dispute Resolution & Atomic Clawback/Split
+      if (request.method === "POST" && path === "/api/escrow/arbitrate") {
+        const body = await readJsonBody(request);
+        const result = await arbitrateDisputedEscrow({
+          arbiterSecret: body.arbiterSecret,
+          claimableBalanceId: body.claimableBalanceId,
+          clientPublicKey: body.clientPublicKey,
+          workerPublicKey: body.workerPublicKey,
+          workerSharePct: body.workerSharePct ?? 0,
+          verdictReason: body.verdictReason,
+          config,
+        });
+        return jsonResponse({ ok: true, ...result });
+      }
+
+      // 8c. Stellar x402 HTTP 402 Challenge & Live Horizon Settlement Gate
+      if (request.method === "GET" && path === "/api/x402/challenge") {
+        const destination =
+          url.searchParams.get("destination") || LIVE_PROOF_PRESET?.happyPath?.workerPublicKey;
+        const amountXlm = url.searchParams.get("amount") || "25";
+        const taskSpec =
+          url.searchParams.get("taskSpec") ||
+          "OrbitEscrow x402 Research Dataset: Autonomous DeFi Risk & Liquidity Telemetry";
+        const deadlineSeconds = Number(url.searchParams.get("deadlineSeconds") || 3600);
+        const { challenge, headers } = await buildX402Challenge({
+          destination,
+          amountXlm,
+          resource: "/api/x402/settle",
+          taskSpec,
+          deadlineSeconds,
+          baseUrl,
+          config,
+        });
+        return jsonResponse({ ok: false, paymentRequired: true, x402: challenge }, 402, headers);
+      }
+
+      if (request.method === "POST" && path === "/api/x402/settle") {
+        const body = await readJsonBody(request);
+        const headerTx =
+          request.headers.get("X-STELLAR-ESCROW-TX") ||
+          request.headers.get("X-PAYMENT-PROOF") ||
+          body.txHash ||
+          "";
+        if (!headerTx.trim()) {
+          const destination =
+            body.destination || LIVE_PROOF_PRESET?.happyPath?.workerPublicKey;
+          const { challenge, headers } = await buildX402Challenge({
+            destination,
+            amountXlm: body.amountXlm ?? "25",
+            resource: body.resource || "/api/x402/settle",
+            taskSpec:
+              body.taskSpec ||
+              "OrbitEscrow x402 Research Dataset: Autonomous DeFi Risk & Liquidity Telemetry",
+            deadlineSeconds: body.deadlineSeconds ?? 3600,
+            baseUrl,
+            config,
+          });
+          return jsonResponse(
+            {
+              ok: false,
+              paymentRequired: true,
+              error: "HTTP 402 Payment Required — supply X-STELLAR-ESCROW-TX with a confirmed Stellar Testnet escrow txHash.",
+              x402: challenge,
+            },
+            402,
+            headers
+          );
+        }
+
+        const verified = await verifyX402Settlement({
+          txHash: headerTx.trim(),
+          minAmountXlm: body.minAmountXlm ?? null,
+          expectedTaskHash: body.expectedTaskHash || null,
+          expectedDestination: body.expectedDestination || null,
+          deliverablePayload: body.deliverablePayload ?? null,
+          config,
+        });
+        return jsonResponse({ ok: true, ...verified }, 200);
+      }
+
+      // 8d. Full Live Horizon Escrow Lifecycle Audit
+      if (request.method === "GET" && path === "/api/audit") {
+        const result = await auditEscrowLifecycle({
+          createTxHash: url.searchParams.get("createTx") || null,
+          settlementTxHash: url.searchParams.get("settlementTx") || null,
+          claimableBalanceId: url.searchParams.get("balanceId") || null,
+          deliverablePayload: url.searchParams.get("deliverable") || null,
+          expectedTaskHash: url.searchParams.get("expectedTaskHash") || null,
           config,
         });
         return jsonResponse({ ok: true, ...result });

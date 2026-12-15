@@ -11,7 +11,9 @@
  */
 
 import {
+  auditEscrowLifecycle,
   buildSep7EscrowUri,
+  buildX402Challenge,
   claimTaskEscrow,
   createTaskEscrow,
   getHorizonLedgerInfo,
@@ -40,6 +42,8 @@ Commands:
   inspect-account <G...>                          Inspect live Horizon account, balances & orbit_rcpt_* entries
   inspect-balance <balanceId>                     Inspect Claimable Balance & decoded time-bound predicates
   inspect-tx <txHash> [deliverableText]           Inspect transaction & verify SHA-256 deliverable integrity
+  audit <createTx> <settlementTx> [balanceId]     Full live Horizon lifecycle audit across lock + settlement txs
+  x402 <workerG> <xlm> [taskSpecText]             Generate Stellar x402 HTTP 402 payment challenge payload
   sep7 <workerG> <xlm> <taskSpecText>             Generate SEP-0007 web+stellar:pay URI with MEMO_HASH
 `);
     return;
@@ -84,6 +88,20 @@ Commands:
     case "inspect-tx":
       out = await inspectAndVerifyTransaction(args[0], {
         deliverablePayload: args[1] ?? null,
+      });
+      break;
+    case "audit":
+      out = await auditEscrowLifecycle({
+        createTxHash: args[0] || null,
+        settlementTxHash: args[1] || null,
+        claimableBalanceId: args[2] || null,
+      });
+      break;
+    case "x402":
+      out = await buildX402Challenge({
+        destination: args[0],
+        amountXlm: args[1] || "25",
+        taskSpec: args[2] || "OrbitEscrow CLI Agent Task",
       });
       break;
     case "sep7": {
