@@ -6,6 +6,7 @@
 - **Live Interactive Cockpit**: `https://orbit-escrow-stellar.thenthenthen.workers.dev`
 - **Live Streamable HTTP MCP Endpoint (6 Tools)**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp`
 - **GitHub Repository**: `https://github.com/webinstudio-plugins/stellar-agent-escrow-mcp`
+- **1080p Full HD Demo Walkthrough Video (`63.8s`, H.264 MP4, `HTTP 200`)**: `https://github.com/webinstudio-plugins/stellar-agent-escrow-mcp/releases/download/v2.0.0/orbit-escrow-v2-demo.mp4`
 - **Network**: Stellar Testnet (`Test SDF Network ; September 2015`, Horizon `https://horizon-testnet.stellar.org`, Friendbot `https://friendbot.stellar.org`)
 
 ---
@@ -58,7 +59,8 @@ All 10 transactions below were executed live on Stellar Testnet via `npm run tes
 
 ---
 
-## 5. Visual Proof Gallery (Raw GitHub Verified `HTTP 200`)
+## 5. Visual Proof Gallery (Raw GitHub & Release Assets Verified `HTTP 200`)
+- **1080p Full HD Judge Walkthrough Video (`63.8s`, `1920×1080`, `30fps` H.264 MP4)**: `https://github.com/webinstudio-plugins/stellar-agent-escrow-mcp/releases/download/v2.0.0/orbit-escrow-v2-demo.mp4`
 - Hero & Orbital State Machine: `https://raw.githubusercontent.com/webinstudio-plugins/stellar-agent-escrow-mcp/main/docs/screenshots/01_orbit_escrow_hero.png`
 - 3 Live Testnet Scenarios & Telemetry: `https://raw.githubusercontent.com/webinstudio-plugins/stellar-agent-escrow-mcp/main/docs/screenshots/04_orbit_escrow_scenarios.png`
 - Verified 10-Tx Proof Ledger: `https://raw.githubusercontent.com/webinstudio-plugins/stellar-agent-escrow-mcp/main/docs/screenshots/02_orbit_escrow_proof_tx.png`

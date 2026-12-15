@@ -6,3 +6,5 @@ node_modules/
 dist/
 coverage/
 .DS_Store
+*.mp4
+_tmp_*

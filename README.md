@@ -7,7 +7,7 @@
 - **Live Deployed Orbital Cockpit**: [`https://orbit-escrow-stellar.thenthenthen.workers.dev`](https://orbit-escrow-stellar.thenthenthen.workers.dev)
 - **Live Streamable HTTP MCP Endpoint (6 Tools)**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp`
 - **Live x402 HTTP 402 Challenge Gate**: `https://orbit-escrow-stellar.thenthenthen.workers.dev/api/x402/challenge`
-- **1080p Demo Walkthrough Video (68s, H.264 MP4)**: [`docs/orbit_escrow_demo_1080p.mp4`](./docs/orbit_escrow_demo_1080p.mp4)
+- **1080p Full HD Demo Walkthrough Video (`63.8s`, `1920×1080`, `30fps` H.264 MP4)**: [Watch / Download `orbit-escrow-v2-demo.mp4` (v2.0.0 Release)](https://github.com/webinstudio-plugins/stellar-agent-escrow-mcp/releases/download/v2.0.0/orbit-escrow-v2-demo.mp4)
 
 ---
 
