@@ -7,7 +7,9 @@
 - Live Streamable HTTP MCP Endpoint (6 Tools): https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp
 - GitHub Repository: https://github.com/webinstudio-plugins/stellar-agent-escrow-mcp
 - 1080p Full HD Demo Walkthrough Video (`63.8s`, H.264 MP4, `HTTP 200`): https://github.com/webinstudio-plugins/stellar-agent-escrow-mcp/releases/download/v2.0.0/orbit-escrow-v2-demo.mp4
-- Network: Stellar Testnet (`Test SDF Network ; September 2015`, Horizon https://horizon-testnet.stellar.org, Friendbot https://friendbot.stellar.org)
+- Network: Stellar Testnet (`Test SDF Network ; September 2015`)
+- Stellar Horizon Testnet API: https://horizon-testnet.stellar.org
+- Stellar Friendbot Testnet Faucet: https://friendbot.stellar.org
 
 ## 1. Elevator pitch
 

@@ -203,6 +203,8 @@ node src/cli.js x402 GDPTQNRH5PYQWFV4C5S2JLT2ECYLPYRQ3TFO4UU5TVVWHACYZXOB472F 25
 - **Zero hardcoded private keys or secrets** anywhere in source code, `LIVE_TESTNET_PROOF.json`, or documentation (enforced by automated regex leak assertions in `tests/verify_all.mjs`).
 - **Zero server-side key storage**: Ephemeral Testnet session keys exist exclusively in caller/browser memory and are never persisted.
 - **Ledger-synced timebounds**: Deadlines and tx `timebounds` synchronize directly against live Horizon ledger close timestamps.
+- **Strict native XLM & stroop-accurate `x402` verification**: `POST /api/x402/settle` rejects non-native custom-asset spoofing, sums multi-milestone `create_claimable_balance` tranches in exact integer stroops, and fails closed (`HTTP 402`) on unverified amounts or deliverable hash mismatches.
+- **On-chain Arbiter & Multi-Sig safeguards**: `/api/escrow/arbitrate` verifies that `clientPublicKey` and `workerPublicKey` match the disputed balance's on-chain sponsor/claimants before splitting funds; `/api/multisig/configure` restricts thresholds to `[0, 2]` to prevent irreversible 2-key account lockout; outbound Horizon calls enforce origin allow-lists and request timeouts.
 
 ---
 
