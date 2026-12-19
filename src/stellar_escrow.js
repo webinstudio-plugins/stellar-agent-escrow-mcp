@@ -176,10 +176,25 @@ export function assertTxHash(txHash) {
   return value;
 }
 
+export function parseStrictNumber(value, label = "value") {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new EscrowError(`${label} must be a finite number`, 400);
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  throw new EscrowError(`${label} must be a finite number`, 400);
+}
+
 export function formatXlmAmount(amount) {
-  const num = typeof amount === "number" ? amount : Number(String(amount || "").trim());
-  if (!Number.isFinite(num) || num <= 0) {
+  const num = parseStrictNumber(amount, "amountXlm");
+  if (num <= 0) {
     throw new EscrowError("amountXlm must be a positive number", 400);
+  }
+  if (Math.round(num * 1e7) < 1) {
+    throw new EscrowError("amountXlm must be at least 0.0000001 XLM (1 stroop)", 400);
   }
   if (num > 100000) {
     throw new EscrowError("amountXlm exceeds Testnet safety cap (100,000 XLM)", 400);
@@ -193,8 +208,15 @@ export function formatXlmAmount(amount) {
 
 export async function horizonFetch(path, config = DEFAULT_CONFIG, init = {}) {
   const cfg = resolveConfig(config);
-  const url = path.startsWith("http") ? path : `${cfg.horizonUrl}${path.startsWith("/") ? path : `/${path}`}`;
+  const relPath = String(path || "");
+  if (/^https?:\/\//i.test(relPath) && !relPath.startsWith(cfg.horizonUrl)) {
+    throw new EscrowError("Refusing to fetch URL outside configured Horizon origin", 400);
+  }
+  const url = /^https?:\/\//i.test(relPath)
+    ? relPath
+    : `${cfg.horizonUrl}${relPath.startsWith("/") ? relPath : `/${relPath}`}`;
   const res = await fetch(url, {
+    signal: init.signal || AbortSignal.timeout(15000),
     ...init,
     headers: {
       Accept: "application/json",
@@ -305,12 +327,20 @@ export function evaluatePredicateNow(predicate, nowEpoch) {
 export function describePredicate(predicate) {
   if (!predicate || typeof predicate !== "object") return "Unknown predicate";
   if (predicate.unconditional === true) return "Unconditional (claimable anytime)";
-  if (predicate.abs_before) {
-    return `Before ${predicate.abs_before} (epoch ${predicate.abs_before_epoch ?? Math.floor(Date.parse(predicate.abs_before) / 1000)})`;
+  if (predicate.abs_before || predicate.abs_before_epoch !== undefined) {
+    const epoch =
+      predicate.abs_before_epoch !== undefined
+        ? Number(predicate.abs_before_epoch)
+        : Math.floor(Date.parse(predicate.abs_before) / 1000);
+    const iso = predicate.abs_before || (Number.isFinite(epoch) ? new Date(epoch * 1000).toISOString() : "unknown");
+    return `Before ${iso} (epoch ${epoch})`;
   }
   if (predicate.not) {
-    if (predicate.not.abs_before) {
-      return `On or after ${predicate.not.abs_before} (expiry refund window)`;
+    if (predicate.not.abs_before || predicate.not.abs_before_epoch !== undefined) {
+      const iso =
+        predicate.not.abs_before ||
+        new Date(Number(predicate.not.abs_before_epoch) * 1000).toISOString();
+      return `On or after ${iso} (expiry refund window)`;
     }
     return `NOT (${describePredicate(predicate.not)})`;
   }
@@ -391,6 +421,7 @@ export async function provisionAgentAccount({ role = "agent", config = DEFAULT_C
 
   const friendbotRes = await fetch(`${cfg.friendbotUrl}/?addr=${encodeURIComponent(publicKey)}`, {
     method: "GET",
+    signal: AbortSignal.timeout(20000),
     headers: { Accept: "application/json" },
   });
 
@@ -456,8 +487,8 @@ export async function createTaskEscrow({
   }
 
   const formattedAmount = formatXlmAmount(amountXlm);
-  const ttl = Number(deadlineSeconds);
-  if (!Number.isFinite(ttl) || ttl < 10 || ttl > 2592000) {
+  const ttl = parseStrictNumber(deadlineSeconds, "deadlineSeconds");
+  if (ttl < 10 || ttl > 2592000) {
     throw new EscrowError("deadlineSeconds must be between 10 and 2,592,000 seconds (30 days)", 400);
   }
 
@@ -727,8 +758,18 @@ export async function reclaimExpiredEscrow({
 
   const reclaimableNow = evaluatePredicateNow(clientClaimant.predicate, ledgerInfo.ledgerEpoch);
   if (!reclaimableNow) {
-    const unlockEpoch = Number(clientClaimant.predicate?.not?.abs_before_epoch || 0);
-    const secondsRemaining = unlockEpoch > ledgerInfo.ledgerEpoch ? unlockEpoch - ledgerInfo.ledgerEpoch : null;
+    const rawEpoch = clientClaimant.predicate?.not?.abs_before_epoch;
+    const rawIso = clientClaimant.predicate?.not?.abs_before;
+    const unlockEpoch =
+      rawEpoch !== undefined
+        ? Number(rawEpoch)
+        : rawIso
+        ? Math.floor(Date.parse(rawIso) / 1000)
+        : 0;
+    const secondsRemaining =
+      Number.isFinite(unlockEpoch) && unlockEpoch > ledgerInfo.ledgerEpoch
+        ? unlockEpoch - ledgerInfo.ledgerEpoch
+        : null;
     throw new EscrowError(
       `Escrow deadline has not elapsed yet (${secondsRemaining ? `${secondsRemaining}s remaining` : "predicate locked"}). Trustless refund unlocks at ${describePredicate(clientClaimant.predicate)}.`,
       409,
@@ -799,6 +840,15 @@ export async function configureMultisigThresholds({
     throw new EscrowError("cosignerPublicKey must be different from master account", 400);
   }
 
+  const med = parseStrictNumber(medThreshold, "medThreshold");
+  const high = parseStrictNumber(highThreshold, "highThreshold");
+  if (!Number.isInteger(med) || !Number.isInteger(high) || med < 0 || high < 0 || med > 2 || high > 2) {
+    throw new EscrowError(
+      "medThreshold and highThreshold must be integers between 0 and 2 (matching master + cosigner total weight of 2 to prevent account lockout)",
+      400
+    );
+  }
+
   const [{ account }, ledgerInfo] = await Promise.all([
     loadHorizonAccount(masterPublicKey, cfg),
     getHorizonLedgerInfo(cfg),
@@ -820,8 +870,8 @@ export async function configureMultisigThresholds({
         },
         masterWeight: 1,
         lowThreshold: 1,
-        medThreshold: Number(medThreshold),
-        highThreshold: Number(highThreshold),
+        medThreshold: med,
+        highThreshold: high,
       })
     )
     .addMemo(Memo.text("orbit_multisig_2of2"))
@@ -839,8 +889,8 @@ export async function configureMultisigThresholds({
     cosignerPublicKey: cosignerPub,
     thresholds: {
       low: 1,
-      med: Number(medThreshold),
-      high: Number(highThreshold),
+      med,
+      high,
     },
     stellarExpertTxUrl: `${cfg.explorerBaseUrl}/tx/${submitted.hash}`,
   };
@@ -1073,6 +1123,9 @@ export async function inspectAndVerifyTransaction(
     };
   } else if (expectedTaskHash) {
     const cleanExpected = String(expectedTaskHash).trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(cleanExpected)) {
+      throw new EscrowError("expectedTaskHash must be a 64-character SHA-256 hex digest", 400);
+    }
     verification = {
       mode: "task_spec_commitment",
       verified: Boolean(tx.successful && memoHashHex === cleanExpected),
@@ -1147,8 +1200,8 @@ export async function createMilestoneEscrow({
   const normalizedMilestones = milestones.map((m, idx) => {
     const label = String(m?.label || `Milestone ${idx + 1}`).trim().slice(0, 80);
     const amountXlm = formatXlmAmount(m?.amountXlm);
-    const ttl = Number(m?.deadlineSeconds ?? 3600 * (idx + 1));
-    if (!Number.isFinite(ttl) || ttl < 10 || ttl > 2592000) {
+    const ttl = parseStrictNumber(m?.deadlineSeconds ?? 3600 * (idx + 1), `Milestone #${idx + 1} deadlineSeconds`);
+    if (ttl < 10 || ttl > 2592000) {
       throw new EscrowError(`Milestone #${idx + 1} deadlineSeconds must be between 10 and 2,592,000 seconds`, 400);
     }
     totalStroops += Math.round(Number(amountXlm) * 1e7);
@@ -1287,12 +1340,15 @@ export async function arbitrateDisputedEscrow({
   const clientPub = assertPublicKey(clientPublicKey, "clientPublicKey");
   const workerPub = assertPublicKey(workerPublicKey, "workerPublicKey");
 
+  if (clientPub === workerPub) {
+    throw new EscrowError("Client Agent and Worker Agent must be distinct Stellar accounts", 400);
+  }
   if (arbiterPublicKey === clientPub || arbiterPublicKey === workerPub) {
     throw new EscrowError("Arbiter account must be distinct from Client and Worker accounts", 400);
   }
 
-  const pct = Number(workerSharePct);
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+  const pct = parseStrictNumber(workerSharePct, "workerSharePct");
+  if (pct < 0 || pct > 100) {
     throw new EscrowError("workerSharePct must be a number between 0 (100% Client clawback) and 100 (100% Worker payout)", 400);
   }
 
@@ -1306,10 +1362,28 @@ export async function arbitrateDisputedEscrow({
     getHorizonLedgerInfo(cfg),
   ]);
 
-  const arbiterClaimant = (balanceRaw.claimants || []).find((c) => c.destination === arbiterPublicKey);
+  if (balanceRaw.asset !== "native") {
+    throw new EscrowError(
+      `Arbitration currently supports native XLM escrows only (balance asset: ${balanceRaw.asset})`,
+      400
+    );
+  }
+
+  const claimants = balanceRaw.claimants || [];
+  const arbiterClaimant = claimants.find((c) => c.destination === arbiterPublicKey);
   if (!arbiterClaimant) {
     throw new EscrowError(
       `Arbiter account ${arbiterPublicKey} is not an authorized dispute claimant on balance ${balanceId}`,
+      403
+    );
+  }
+
+  const isClientParty =
+    balanceRaw.sponsor === clientPub || claimants.some((c) => c.destination === clientPub);
+  const isWorkerParty = claimants.some((c) => c.destination === workerPub);
+  if (!isClientParty || !isWorkerParty) {
+    throw new EscrowError(
+      "clientPublicKey and workerPublicKey must match the on-chain claimants/sponsor of the disputed Claimable Balance",
       403
     );
   }
@@ -1450,6 +1524,10 @@ export async function buildX402Challenge({
   const cfg = resolveConfig(config);
   const dest = assertPublicKey(destination, "destination");
   const formattedAmount = formatXlmAmount(amountXlm);
+  const ttl = parseStrictNumber(deadlineSeconds, "deadlineSeconds");
+  if (ttl < 10 || ttl > 2592000) {
+    throw new EscrowError("deadlineSeconds must be between 10 and 2,592,000 seconds", 400);
+  }
   const canonicalTaskSpec = canonicalizePayload(taskSpec);
   const taskHashSha256 = await sha256Hex(canonicalTaskSpec);
 
@@ -1471,7 +1549,7 @@ export async function buildX402Challenge({
     amountXlm: formattedAmount,
     destination: dest,
     resource,
-    deadlineSeconds: Number(deadlineSeconds) || 3600,
+    deadlineSeconds: Math.floor(ttl),
     taskHashSha256,
     canonicalTaskSpec,
     sep7PayUri: sep7.uri,
@@ -1511,38 +1589,59 @@ export async function verifyX402Settlement({
     throw new EscrowError(`Transaction ${txReport.txHash} failed on Stellar ledger #${txReport.ledger}`, 402);
   }
 
-  const createOp = txReport.operations.find((o) => o.type === "create_claimable_balance");
-  const claimOp = txReport.operations.find((o) => o.type === "claim_claimable_balance");
-  const payOp = txReport.operations.find((o) => o.type === "payment");
-  if (!createOp && !claimOp && !payOp) {
-    throw new EscrowError("Transaction does not contain a Stellar escrow or payment operation", 402);
+  const dest = expectedDestination ? assertPublicKey(expectedDestination, "expectedDestination") : null;
+  const nativeCreateOps = txReport.operations.filter(
+    (o) =>
+      o.type === "create_claimable_balance" &&
+      o.asset === "XLM" &&
+      (!dest || (o.claimants || []).some((c) => c.destination === dest))
+  );
+  const nativePayOps = txReport.operations.filter(
+    (o) => o.type === "payment" && o.asset === "XLM" && (!dest || o.to === dest)
+  );
+  const claimOps = txReport.operations.filter(
+    (o) => o.type === "claim_claimable_balance" && (!dest || o.claimant === dest)
+  );
+
+  if (nativeCreateOps.length === 0 && claimOps.length === 0 && nativePayOps.length === 0) {
+    throw new EscrowError(
+      dest
+        ? `Stellar transaction ${txReport.txHash} does not contain a native XLM escrow/payment authorizing or crediting ${dest}`
+        : "Transaction does not contain a native XLM Stellar escrow or payment operation",
+      402
+    );
   }
 
-  const amountVerifiedXlm = createOp?.amount || payOp?.amount || null;
-  if (minAmountXlm !== null && minAmountXlm !== undefined && amountVerifiedXlm !== null) {
-    const required = Number(formatXlmAmount(minAmountXlm));
-    if (Number(amountVerifiedXlm) + 1e-7 < required) {
+  let verifiedStroops = null;
+  if (nativeCreateOps.length > 0) {
+    verifiedStroops = nativeCreateOps.reduce((sum, op) => sum + Math.round(Number(op.amount) * 1e7), 0);
+  } else if (nativePayOps.length > 0) {
+    verifiedStroops = nativePayOps.reduce((sum, op) => sum + Math.round(Number(op.amount) * 1e7), 0);
+  }
+  const amountVerifiedXlm = verifiedStroops !== null ? (verifiedStroops / 1e7).toFixed(7) : null;
+
+  if (minAmountXlm !== null && minAmountXlm !== undefined && minAmountXlm !== "") {
+    const requiredXlm = formatXlmAmount(minAmountXlm);
+    const requiredStroops = Math.round(Number(requiredXlm) * 1e7);
+    if (verifiedStroops === null) {
       throw new EscrowError(
-        `Insufficient escrow funding: on-chain amount ${amountVerifiedXlm} XLM is below x402 quote ${required.toFixed(7)} XLM`,
+        "Cannot verify minAmountXlm from a claim-only transaction; supply the escrow creation or native XLM payment txHash",
+        402
+      );
+    }
+    if (verifiedStroops < requiredStroops) {
+      throw new EscrowError(
+        `Insufficient escrow funding: on-chain amount ${amountVerifiedXlm} XLM is below x402 quote ${requiredXlm} XLM`,
         402
       );
     }
   }
 
-  if (expectedDestination) {
-    const dest = assertPublicKey(expectedDestination, "expectedDestination");
-    const matchedDest =
-      (createOp && createOp.claimants.some((c) => c.destination === dest)) ||
-      (claimOp && claimOp.claimant === dest) ||
-      (payOp && payOp.to === dest);
-    if (!matchedDest) {
-      throw new EscrowError(`Stellar transaction ${txReport.txHash} does not credit or authorize ${dest}`, 402);
-    }
-  }
-
-  if (expectedTaskHash && txReport.verification && !txReport.verification.verified) {
+  if ((expectedTaskHash || (deliverablePayload !== null && deliverablePayload !== undefined && deliverablePayload !== "")) && (!txReport.verification || !txReport.verification.verified)) {
     throw new EscrowError(
-      `On-chain Memo.hash (${txReport.memoHashHex || "none"}) did not match expected x402 task commitment ${expectedTaskHash}`,
+      expectedTaskHash
+        ? `On-chain Memo.hash (${txReport.memoHashHex || "none"}) did not match expected x402 task commitment ${expectedTaskHash}`
+        : "On-chain settlement receipt did not match supplied deliverablePayload SHA-256",
       402
     );
   }
@@ -1554,7 +1653,7 @@ export async function verifyX402Settlement({
     network: cfg.network,
     memoHashHex: txReport.memoHashHex,
     amountVerifiedXlm,
-    settlementMode: claimOp ? "CLAIM_SETTLED" : createOp ? "ESCROW_LOCKED" : "DIRECT_PAYMENT",
+    settlementMode: claimOps.length > 0 ? "CLAIM_SETTLED" : nativeCreateOps.length > 0 ? "ESCROW_LOCKED" : "DIRECT_PAYMENT",
   };
   const attestationSha256 = await sha256Hex(attestationPayload);
 
@@ -1640,6 +1739,9 @@ export async function auditEscrowLifecycle({
       stateMachinePath.push("SETTLED");
       lifecycleState = "SETTLED";
     }
+  } else if (settlementTx && !settlementTx.successful) {
+    stateMachinePath.push("SETTLEMENT_FAILED");
+    lifecycleState = "SETTLEMENT_TX_FAILED";
   } else if (balanceState?.status === "UNCLAIMED") {
     lifecycleState = "ACTIVE_UNCLAIMED";
   } else if (balanceState?.status === "CLAIMED_OR_NOT_FOUND") {
@@ -1654,6 +1756,7 @@ export async function auditEscrowLifecycle({
     createTx?.createdAt && settlementTx?.createdAt
       ? Math.max(0, Math.round((Date.parse(settlementTx.createdAt) - Date.parse(createTx.createdAt)) / 1000))
       : null;
+  const createdTotalStroops = createdBalances.reduce((acc, op) => acc + Math.round(Number(op.amount || 0) * 1e7), 0);
 
   return {
     type: "escrow_lifecycle_audit",
@@ -1662,7 +1765,7 @@ export async function auditEscrowLifecycle({
     stateMachinePath,
     milestoneCountInCreateTx: createdBalances.length || null,
     totalEscrowedXlm: createdBalances.length
-      ? createdBalances.reduce((acc, op) => acc + Number(op.amount || 0), 0).toFixed(7)
+      ? (createdTotalStroops / 1e7).toFixed(7)
       : balanceState?.amountXlm || null,
     fees: {
       totalStroops: totalFeeStroops,
@@ -1672,12 +1775,14 @@ export async function auditEscrowLifecycle({
       createLedger: createTx?.ledger ?? null,
       settlementLedger: settlementTx?.ledger ?? null,
       ledgerDelta,
+      chronologyValid: ledgerDelta === null ? null : ledgerDelta >= 0,
       elapsedSeconds,
     },
     cryptographicChecks: {
       createTxConfirmed: createTx ? Boolean(createTx.successful) : null,
       settlementTxConfirmed: settlementTx ? Boolean(settlementTx.successful) : null,
       taskCommitmentHash: createTx?.memoHashHex ?? null,
+      taskCommitmentVerified: createTx?.verification?.verified ?? null,
       settlementMemoHash: settlementTx?.memoHashHex ?? null,
       receiptsAnchored: settlementTx?.orbitReceiptsAnchored ?? [],
       deliverableVerified: settlementTx?.verification?.verified ?? null,

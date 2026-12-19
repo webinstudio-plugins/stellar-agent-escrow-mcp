@@ -39,6 +39,7 @@ export const MCP_TOOLS = [
       required: ["account"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "stellar_inspect_escrow_balance",
@@ -55,6 +56,7 @@ export const MCP_TOOLS = [
       required: ["balanceId"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "stellar_verify_receipt_tx",
@@ -81,6 +83,7 @@ export const MCP_TOOLS = [
       required: ["txHash"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
   {
     name: "stellar_build_sep7_escrow_uri",
@@ -113,6 +116,7 @@ export const MCP_TOOLS = [
       required: ["destination"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "stellar_x402_challenge",
@@ -141,6 +145,7 @@ export const MCP_TOOLS = [
       required: ["destination", "amountXlm"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "stellar_audit_escrow_lifecycle",
@@ -172,6 +177,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
 ];
 
@@ -253,7 +259,7 @@ export async function handleMcpJsonRpc(payload, config = {}) {
     };
   }
 
-  if (method === "notifications/initialized") {
+  if (method.startsWith("notifications/") && id === undefined) {
     return { status: 202, body: null };
   }
 
@@ -292,18 +298,24 @@ export async function handleMcpJsonRpc(payload, config = {}) {
 
   if (method === "tools/call") {
     const toolName = params?.name;
-    const toolArgs = params?.arguments || {};
-    if (typeof toolName !== "string" || !toolName) {
+    const toolArgs = params?.arguments === undefined ? {} : params.arguments;
+    if (typeof toolName !== "string" || !toolName.trim()) {
       return {
-        status: 400,
+        status: 200,
         body: jsonRpcError(id, -32602, "Invalid params: tools/call requires params.name"),
+      };
+    }
+    if (toolArgs === null || typeof toolArgs !== "object" || Array.isArray(toolArgs)) {
+      return {
+        status: 200,
+        body: jsonRpcError(id, -32602, "Invalid params: tools/call params.arguments must be a JSON object"),
       };
     }
 
     const exists = MCP_TOOLS.some((t) => t.name === toolName);
     if (!exists) {
       return {
-        status: 404,
+        status: 200,
         body: jsonRpcError(id, -32601, `Tool not found: ${toolName}`),
       };
     }
@@ -348,7 +360,7 @@ export async function handleMcpJsonRpc(payload, config = {}) {
   }
 
   return {
-    status: 404,
+    status: 200,
     body: jsonRpcError(id, -32601, `Method not found: ${method}`),
   };
 }

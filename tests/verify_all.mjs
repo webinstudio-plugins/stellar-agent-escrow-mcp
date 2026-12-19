@@ -14,10 +14,16 @@ import { Keypair } from "@stellar/stellar-sdk";
 
 import worker from "../src/index.js";
 import {
+  auditEscrowLifecycle,
   buildSep7EscrowUri,
   canonicalizePayload,
+  describePredicate,
+  evaluatePredicateNow,
+  formatXlmAmount,
   getHorizonLedgerInfo,
+  horizonFetch,
   sha256Hex,
+  verifyX402Settlement,
 } from "../src/stellar_escrow.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -243,6 +249,262 @@ async function runUnitAndContractTests() {
   });
   assert.equal(badArb.status, 400);
   logPass("API input validation rejects malformed keys, tx hashes, balance IDs, milestones (<2), and arbitration pct (>100)");
+
+  // 10-Pass Security, Escrow State Machine, x402 & MCP Hardening Tests
+  assert.throws(() => formatXlmAmount("0.00000001"), /at least 0.0000001/);
+  assert.throws(() => formatXlmAmount(false), /finite number/);
+  assert.throws(() => formatXlmAmount(""), /finite number/);
+  assert.equal(formatXlmAmount("0.0000001"), "0.0000001");
+
+  // Predicate epoch-only handling
+  assert.equal(evaluatePredicateNow({ abs_before_epoch: "1800000000" }, 1700000000), true);
+  assert.equal(evaluatePredicateNow({ not: { abs_before_epoch: "1800000000" } }, 1800000000), true);
+  assert.ok(describePredicate({ abs_before_epoch: "1800000000" }).includes("epoch 1800000000"));
+  assert.ok(describePredicate({ not: { abs_before_epoch: "1800000000" } }).includes("On or after"));
+
+  // Multisig account-lockout guard (medThreshold > 2 rejected cleanly with 400)
+  const lockoutAttempt = await callWorker("/api/multisig/configure", {
+    method: "POST",
+    body: {
+      accountSecret: Keypair.random().secret(),
+      cosignerPublicKey: Keypair.random().publicKey(),
+      medThreshold: 5,
+      highThreshold: 2,
+    },
+  });
+  assert.equal(lockoutAttempt.status, 400);
+  assert.ok(lockoutAttempt.json.error.includes("prevent account lockout"));
+
+  // Arbiter distinct client/worker guard & strict workerSharePct coercion
+  const samePartyArb = await callWorker("/api/escrow/arbitrate", {
+    method: "POST",
+    body: {
+      arbiterSecret: Keypair.random().secret(),
+      claimableBalanceId: "0".repeat(72),
+      clientPublicKey: samplePub,
+      workerPublicKey: samplePub,
+      workerSharePct: 50,
+      verdictReason: "Same client and worker must fail",
+    },
+  });
+  assert.equal(samePartyArb.status, 400);
+  const boolPctArb = await callWorker("/api/escrow/arbitrate", {
+    method: "POST",
+    body: {
+      arbiterSecret: Keypair.random().secret(),
+      claimableBalanceId: "0".repeat(72),
+      clientPublicKey: samplePub,
+      workerPublicKey: Keypair.random().publicKey(),
+      workerSharePct: true,
+      verdictReason: "Boolean share must fail",
+    },
+  });
+  assert.equal(boolPctArb.status, 400);
+
+  // SSRF guard in horizonFetch
+  await assert.rejects(
+    () => horizonFetch("https://evil.example/accounts/123", ENV),
+    /outside configured Horizon origin/
+  );
+
+  // HEAD 200, 405 Method Not Allowed, 400 non-object JSON, 413 Payload Too Large, CORS MCP-Protocol-Version
+  for (const p of ["/", "/api/health", "/api/proof", "/mcp"]) {
+    const headRes = await callWorker(p, { method: "HEAD" });
+    assert.equal(headRes.status, 200, `Expected HEAD 200 on ${p}`);
+    assert.equal(headRes.text, "");
+  }
+  const wrongMethod = await callWorker("/api/escrow/create", { method: "GET" });
+  assert.equal(wrongMethod.status, 405);
+  assert.ok(wrongMethod.headers.get("allow")?.includes("POST"));
+
+  const nullBodyRes = await worker.fetch(
+    new Request("https://orbit-escrow-stellar.thenthenthen.workers.dev/api/escrow/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "null",
+    }),
+    ENV
+  );
+  assert.equal(nullBodyRes.status, 400);
+
+  const oversizedRes = await worker.fetch(
+    new Request("https://orbit-escrow-stellar.thenthenthen.workers.dev/api/escrow/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "x".repeat(270000),
+    }),
+    ENV
+  );
+  assert.equal(oversizedRes.status, 413);
+
+  const optRes = await callWorker("/mcp", { method: "OPTIONS" });
+  assert.equal(optRes.status, 204);
+  assert.ok(optRes.headers.get("access-control-allow-headers")?.includes("MCP-Protocol-Version"));
+
+  // MCP Streamable HTTP hardening: -32700 parse error, -32600 empty batch, batch OK, -32601 HTTP 200, notifications/* 202
+  const mcpParseErr = await worker.fetch(
+    new Request("https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp", {
+      method: "POST",
+      body: "{bad-json",
+    }),
+    ENV
+  );
+  assert.equal(mcpParseErr.status, 400);
+  assert.equal((await mcpParseErr.json()).error.code, -32700);
+
+  const mcpEmptyBatch = await worker.fetch(
+    new Request("https://orbit-escrow-stellar.thenthenthen.workers.dev/mcp", {
+      method: "POST",
+      body: "[]",
+    }),
+    ENV
+  );
+  assert.equal(mcpEmptyBatch.status, 400);
+  assert.equal((await mcpEmptyBatch.json()).error.code, -32600);
+
+  const mcpBatch = await callWorker("/mcp", {
+    method: "POST",
+    body: [
+      { jsonrpc: "2.0", id: "p1", method: "ping" },
+      { jsonrpc: "2.0", id: "p2", method: "tools/call", params: { name: "nonexistent_tool", arguments: {} } },
+    ],
+  });
+  assert.equal(mcpBatch.status, 200);
+  assert.equal(mcpBatch.json.length, 2);
+  assert.equal(mcpBatch.json[0].result.ok, true);
+  assert.equal(mcpBatch.json[1].error.code, -32601);
+
+  const mcpNotif = await callWorker("/mcp", {
+    method: "POST",
+    body: { jsonrpc: "2.0", method: "notifications/cancelled" },
+  });
+  assert.equal(mcpNotif.status, 202);
+
+  // Mocked Horizon tests for x402 security invariants & auditEscrowLifecycle edge cases
+  const origFetch = globalThis.fetch;
+  try {
+    const workerPub = Keypair.random().publicKey();
+    const fakeTxHash = "a".repeat(64);
+    const multiTxHash = "b".repeat(64);
+    const failedTxHash = "c".repeat(64);
+    const claimOnlyTxHash = "d".repeat(64);
+    const expectedHash = await sha256Hex("deliverable-x");
+    const expectedB64 = Buffer.from(expectedHash, "hex").toString("base64");
+
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.endsWith(`/transactions/${fakeTxHash}`)) {
+        return new Response(JSON.stringify({ hash: fakeTxHash, ledger: 100, successful: true, fee_charged: "100", operation_count: 1, memo_type: "none" }));
+      }
+      if (s.includes(`/transactions/${fakeTxHash}/operations`)) {
+        return new Response(
+          JSON.stringify({
+            _embedded: {
+              records: [
+                {
+                  id: "1",
+                  type: "payment",
+                  source_account: samplePub,
+                  from: samplePub,
+                  to: workerPub,
+                  asset_type: "credit_alphanum4",
+                  asset_code: "SCAM",
+                  asset_issuer: samplePub,
+                  amount: "25.0000000",
+                },
+              ],
+            },
+          })
+        );
+      }
+      if (s.endsWith(`/transactions/${multiTxHash}`)) {
+        return new Response(
+          JSON.stringify({
+            hash: multiTxHash,
+            ledger: 101,
+            created_at: "2026-12-18T00:00:00Z",
+            successful: true,
+            fee_charged: "200",
+            operation_count: 2,
+            memo_type: "hash",
+            memo: expectedB64,
+          })
+        );
+      }
+      if (s.includes(`/transactions/${multiTxHash}/operations`)) {
+        return new Response(
+          JSON.stringify({
+            _embedded: {
+              records: [
+                { id: "1", type: "create_claimable_balance", asset: "native", amount: "10.0000000", claimants: [{ destination: workerPub, predicate: { unconditional: true } }] },
+                { id: "2", type: "create_claimable_balance", asset: "native", amount: "15.0000000", claimants: [{ destination: workerPub, predicate: { unconditional: true } }] },
+              ],
+            },
+          })
+        );
+      }
+      if (s.endsWith(`/transactions/${claimOnlyTxHash}`)) {
+        return new Response(JSON.stringify({ hash: claimOnlyTxHash, ledger: 102, successful: true, fee_charged: "100", operation_count: 1, memo_type: "hash", memo: expectedB64 }));
+      }
+      if (s.includes(`/transactions/${claimOnlyTxHash}/operations`)) {
+        return new Response(
+          JSON.stringify({
+            _embedded: {
+              records: [{ id: "1", type: "claim_claimable_balance", balance_id: "0".repeat(72), claimant: workerPub }],
+            },
+          })
+        );
+      }
+      if (s.endsWith(`/transactions/${failedTxHash}`)) {
+        return new Response(JSON.stringify({ hash: failedTxHash, ledger: 103, created_at: "2026-12-18T00:00:10Z", successful: false, fee_charged: "100", operation_count: 1, memo_type: "none" }));
+      }
+      if (s.includes(`/transactions/${failedTxHash}/operations`)) {
+        return new Response(JSON.stringify({ _embedded: { records: [] } }));
+      }
+      throw new Error(`Unexpected mocked fetch: ${s}`);
+    };
+
+    // 1) Non-native SCAM asset rejected by x402
+    await assert.rejects(
+      () => verifyX402Settlement({ txHash: fakeTxHash, minAmountXlm: "25", expectedDestination: workerPub, config: ENV }),
+      /native XLM/
+    );
+    // 2) Multi-milestone 10 + 15 = 25 XLM unlocks 25 XLM x402 quote!
+    const multiOk = await verifyX402Settlement({
+      txHash: multiTxHash,
+      minAmountXlm: "25",
+      expectedDestination: workerPub,
+      expectedTaskHash: expectedHash,
+      config: ENV,
+    });
+    assert.equal(multiOk.unlocked, true);
+    assert.equal(multiOk.amountVerifiedXlm, "25.0000000");
+
+    // 3) Claim-only tx fails closed when minAmountXlm is required, and deliverable mismatch fails closed!
+    await assert.rejects(
+      () => verifyX402Settlement({ txHash: claimOnlyTxHash, minAmountXlm: "25", expectedDestination: workerPub, config: ENV }),
+      /Cannot verify minAmountXlm/
+    );
+    await assert.rejects(
+      () => verifyX402Settlement({ txHash: claimOnlyTxHash, deliverablePayload: "wrong-deliverable", config: ENV }),
+      /did not match supplied deliverablePayload/
+    );
+
+    // 4) auditEscrowLifecycle reports SETTLEMENT_TX_FAILED and taskCommitmentVerified
+    const failedAudit = await auditEscrowLifecycle({
+      createTxHash: multiTxHash,
+      settlementTxHash: failedTxHash,
+      expectedTaskHash: expectedHash,
+      config: ENV,
+    });
+    assert.equal(failedAudit.lifecycleState, "SETTLEMENT_TX_FAILED");
+    assert.equal(failedAudit.cryptographicChecks.taskCommitmentVerified, true);
+    assert.equal(failedAudit.totalEscrowedXlm, "25.0000000");
+    assert.equal(failedAudit.timing.chronologyValid, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  logPass("10-Pass hardening verified: stroop floor, multisig lockout guard, x402 asset/multi-tranche/deliverable proofs, lifecycle failed-state, HEAD/405/413, and MCP batch/error spec");
 }
 
 async function runLiveTestnetE2E() {
